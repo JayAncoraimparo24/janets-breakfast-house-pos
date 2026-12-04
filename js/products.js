@@ -1,0 +1,89 @@
+'use strict';
+const Products = {
+  async list(includeArchived = false) {
+    return (await DB.all('products')).filter(p => includeArchived || !p.archived).sort((a, b) => a.id.localeCompare(b.id));
+  },
+  isOut: p => !p.available || p.stock === 0,
+  isLow: p => !Products.isOut(p) && p.stock !== null && p.minStock !== null && p.stock <= p.minStock,
+  canSell: p => !p.archived && !Products.isOut(p) && p.price !== null,
+  status(p) {
+    if (p.archived) return 'Archived';
+    if (Products.isOut(p)) return 'Out of stock';
+    if (p.stock === null) return 'Stock not tracked';
+    return `${p.stock} in stock${Products.isLow(p) ? ' (low)' : ''}`;
+  },
+  card(p, blob, act, disabled) {
+    return `<button class="card" data-act="${act}" data-id="${esc(p.id)}" ${disabled ? 'disabled' : ''}>
+      <div class="pic">${Images.tag(blob, p.name)}</div>
+      <div class="info"><span class="strong">${esc(p.name)}</span>
+      <span class="strong">${p.price === null ? 'No price yet' : peso(p.price)}</span>
+      <span class="muted ${Products.isOut(p) ? 'bad' : Products.isLow(p) ? 'warn' : ''}">${esc(Products.status(p))}${p.category ? ' · ' + esc(p.category) : ''}</span></div></button>`;
+  },
+
+  form(product, image) {
+    Auth.requireAdmin();
+    const p = product || {id:newId('p'), name:'', category:'', price:null, stock:null, minStock:null, available:true, archived:false};
+    let pending; /* undefined = keep, null = remove, Blob = new */
+    let working = false;
+    modal(product ? 'Edit product' : 'Add product',
+      `<div class="pic" data-preview>${Images.tag(image, p.name)}</div>
+      <div class="row"><label class="btn">Upload / replace<input type="file" name="file" accept="${Images.ACCEPT}" hidden></label>
+      <button type="button" data-remove>${icon('trash')}Remove photo</button></div>` +
+      field('Name', 'name', p.name, 'maxlength="60"') +
+      field('Price (₱)', 'price', p.price === null ? '' : (p.price / 100).toFixed(2), 'type="number" step="0.01" min="0" inputmode="decimal"') +
+      field('Category (optional)', 'category', p.category, 'maxlength="40"') +
+      field(product ? 'Stock (blank = not tracked)' : 'Initial stock (blank = not tracked)', 'stock', p.stock ?? '', 'type="number" min="0" inputmode="numeric"') +
+      field('Low stock alert at (optional)', 'minStock', p.minStock ?? '', 'type="number" min="0" inputmode="numeric"') +
+      `<label class="check"><input type="checkbox" name="available" ${p.available ? 'checked' : ''}>Available for sale</label>` +
+      (product ? `<label class="check"><input type="checkbox" name="archived" ${p.archived ? 'checked' : ''}>Archive (hide from POS)</label>` : ''),
+      {
+        onOpen: form => {
+          const preview = form.querySelector('[data-preview]');
+          form.elements.file.onchange = async e => {
+            const file = e.target.files[0];
+            e.target.value = '';
+            if (!file) return;
+            working = true;
+            try { pending = await Images.food(file); preview.innerHTML = Images.tag(pending, 'Preview'); form.querySelector('.error').textContent = ''; }
+            catch (error) { form.querySelector('.error').textContent = error.message; }
+            working = false;
+          };
+          form.querySelector('[data-remove]').onclick = () => { pending = null; preview.innerHTML = icon('image'); };
+        },
+        onSubmit: async form => {
+          Auth.requireAdmin();
+          if (working) throw new Error('Please wait for the photo.');
+          const d = new FormData(form);
+          const optional = (name, convert) => d.get(name).trim() === '' ? null : convert(d.get(name));
+          const next = {...p, name:d.get('name').trim(), category:d.get('category').trim(),
+            price:optional('price', toCentavos), stock:optional('stock', toCount), minStock:optional('minStock', toCount),
+            available:d.has('available'), archived:d.has('archived')};
+          if (!next.name) throw new Error('Name is required.');
+          const stockEdited = d.get('stock') !== String(p.stock ?? '');
+          await DB.tx(['products','images','logs'], async s => {
+            const current = await DB.req(s('products').get(p.id));
+            /* Keep the latest stock unless this form changed it */
+            if (current && !stockEdited) next.stock = current.stock;
+            s('products').put(next);
+            const before = current ? current.stock : null;
+            if (before !== next.stock) s('logs').add(Inventory.log(next, current ? 'manual' : 'initial', before, next.stock, ''));
+            if (pending) s('images').put({productId:p.id, blob:pending});
+            if (pending === null) s('images').delete(p.id);
+          });
+          toast('Product saved.');
+          App.render();
+        }
+      });
+  }
+};
+
+Views.products = async function (root) {
+  Auth.requireAdmin();
+  const [products, images] = await Promise.all([Products.list(true), Images.map()]);
+  root.innerHTML = `<div class="row between"><h2>Products</h2><button class="primary" data-act="add">${icon('plus')}Add product</button></div>
+    <div class="grid">${products.map(p => Products.card(p, images.get(p.id), 'edit')).join('')}</div>`;
+  actions(root, {
+    add: () => Products.form(null),
+    edit: ({id}) => Products.form(products.find(p => p.id === id), images.get(id))
+  });
+};

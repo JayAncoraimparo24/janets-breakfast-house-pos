@@ -1,0 +1,36 @@
+'use strict';
+Views.dashboard = async function (root) {
+  const today = dayKey();
+  const [sales, products, day] = await Promise.all([DB.all('sales'), Products.list(), DB.get('days', today)]);
+  const r = Reports.summary(sales, [], [today, today]);
+  const recent = sales.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+  const pending = sales.filter(s => s.status === 'pending').length;
+  const list = items => `<div class="panel">${items.map(p => `<div class="line"><span class="grow">${esc(p.name)}</span>
+    <span class="muted">${esc(Products.status(p))}</span></div>`).join('') || '<span class="muted">None.</span>'}</div>`;
+
+  root.innerHTML = `<h2>Today</h2>
+    <div class="panel row between"><span>Store hours<br><span class="muted">Opened: ${esc(day?.open || '—')} · Closed: ${esc(day?.close || '—')}
+      <br>Normal opening 4:00 AM · target closing 12:00 PM</span></span><button data-act="hours">Record</button></div>
+    <div class="stats">${Reports.stat('Total sales', peso(r.total))}${Reports.stat('Transactions', r.count)}
+      ${Reports.stat('Cash', peso(r.methods.Cash))}${Reports.stat('GCash', peso(r.methods.GCash))}
+      ${Reports.stat('GoTyme', peso(r.methods.GoTyme))}${Reports.stat('Other', peso(r.methods.Other))}</div>
+    ${pending ? `<p class="warn">${pending} pending payment(s). Check them in History.</p>` : ''}
+    <h3>Low stock</h3>${list(products.filter(Products.isLow))}
+    <h3>Out of stock</h3>${list(products.filter(Products.isOut))}
+    <h3>Best sellers today</h3>${Reports.best(r.best)}
+    <h3>Recent transactions</h3><div class="panel">${Receipts.rows(recent)}</div>`;
+
+  actions(root, {
+    receipt: ({id}) => Receipts.show(id),
+    hours: () => {
+      const now = `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
+      modal('Actual store hours', field('Opening time', 'open', day?.open || now, 'type="time"') +
+        field('Closing time (blank if still open)', 'close', day?.close || '', 'type="time"'),
+        {onSubmit: async form => {
+          const d = new FormData(form);
+          await DB.put('days', {date:today, open:d.get('open'), close:d.get('close'), updatedBy:App.user.name});
+          App.render();
+        }});
+    }
+  });
+};

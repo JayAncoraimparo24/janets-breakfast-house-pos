@@ -1,0 +1,96 @@
+'use strict';
+const Payments = {
+  METHODS: ['Cash','GCash','GoTyme','Other'],
+  QR: ['GCash','GoTyme'],
+
+  /* Save a sale. Stock is deducted only when it is paid, in the same transaction. */
+  async record(sale) {
+    await DB.tx(['sales','products','logs'], async s => {
+      if (sale.status === 'paid') await Inventory.move(s, sale.items, -1, 'sale', sale.id);
+      s('sales').add(sale);
+    });
+  },
+
+  async confirm(id) {
+    return DB.tx(['sales','products','logs'], async s => {
+      const sale = await DB.req(s('sales').get(id));
+      if (!sale || sale.status !== 'pending') throw new Error('This sale is not pending.');
+      await Inventory.move(s, sale.items, -1, 'sale', sale.id);
+      Object.assign(sale, {status:'paid', paidAt:new Date().toISOString(), confirmedBy:App.user.name});
+      s('sales').put(sale);
+      return sale;
+    });
+  },
+
+  async cancel(id) {
+    Auth.requireAdmin();
+    await DB.tx(['sales','products','logs'], async s => {
+      const sale = await DB.req(s('sales').get(id));
+      if (!sale || sale.status === 'cancelled') throw new Error('This sale cannot be cancelled.');
+      if (sale.status === 'paid') await Inventory.move(s, sale.items, 1, 'cancel', sale.id);
+      Object.assign(sale, {status:'cancelled', cancelledAt:new Date().toISOString(), cancelledBy:App.user.name});
+      s('sales').put(sale);
+    });
+  },
+
+  /* order: {items, total, orderType}. onDone(sale) runs after saving. */
+  async checkout(order, onDone) {
+    const qr = new Map((await DB.all('qrCodes')).map(r => [r.method, r.blob]));
+    modal(`Payment · ${peso(order.total)}`,
+      choices('Payment method', 'method', Payments.METHODS, 'Cash') + '<div class="stack" data-detail></div>',
+      {
+        submit: 'Complete sale',
+        onOpen: form => {
+          const detail = form.querySelector('[data-detail]');
+          const show = () => {
+            const method = form.elements.method.value;
+            if (method === 'Cash') {
+              detail.innerHTML = field('Amount received (₱)', 'received', '', 'type="number" step="0.01" min="0" inputmode="decimal"') +
+                '<div class="strong" data-change></div>';
+              form.elements.received.oninput = e => {
+                const diff = Math.round(Number(e.target.value) * 100) - order.total;
+                detail.querySelector('[data-change]').textContent = e.target.value === '' ? '' : diff < 0 ? `Kulang: ${peso(-diff)}` : `Change: ${peso(diff)}`;
+              };
+            } else {
+              detail.innerHTML = (Payments.QR.includes(method)
+                  ? (qr.has(method) ? `<div class="pic qr">${Images.tag(qr.get(method), method + ' QR code')}</div>`
+                    : `<span class="bad">No ${method} QR uploaded yet. The Admin can add it in More → Settings.</span>`) : '') +
+                field('Reference number (optional)', 'reference', '', 'maxlength="60"') +
+                `<label class="check"><input type="checkbox" name="verified">I checked that the payment was received</label>
+                <span class="muted">Not yet received? Save it as pending. Pending sales do not count and do not deduct stock.</span>
+                <button type="button" data-pending>Save as pending</button>`;
+              detail.querySelector('[data-pending]').onclick = () => save(form, 'pending');
+            }
+          };
+          form.elements.method.onchange = show;
+          show();
+        },
+        onSubmit: form => save(form, 'paid')
+      });
+
+    let saving = false;
+    async function save(form, status) {
+      if (saving) return;
+      const d = new FormData(form), method = d.get('method'), now = new Date().toISOString();
+      const sale = {id:newId('S'), date:now, paidAt:status === 'paid' ? now : null, status, method,
+        orderType:order.orderType, items:order.items, total:order.total, userId:App.user.id, cashier:App.user.name,
+        received:null, change:null, reference:(d.get('reference') || '').trim()};
+      saving = true;
+      try {
+        if (method === 'Cash') {
+          sale.received = toCentavos(d.get('received'));
+          if (sale.received < sale.total) throw new Error('Amount received is less than the total.');
+          sale.change = sale.received - sale.total;
+        } else if (status === 'paid' && !d.has('verified')) {
+          throw new Error('Check the box after confirming the payment, or save as pending.');
+        }
+        await Payments.record(sale);
+        $('dlg').close();
+        await onDone(sale);
+      } catch (error) {
+        if (!$('dlg').open) throw error;
+        form.querySelector('.error').textContent = error.message;
+      } finally { saving = false; }
+    }
+  }
+};
