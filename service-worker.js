@@ -1,11 +1,11 @@
 'use strict';
-const CACHE = 'janets-pos-v4';
+const CACHE = 'janets-pos-v5';
 const FILES = ['./', 'index.html', 'manifest.json', 'css/style.css', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/logo.png',
   ...['database','ui','auth','images','products','inventory','payments','pos','receipts','reports','dashboard','expenses','backup','app']
     .map(name => `js/${name}.js`)];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(file => new Request(file, {cache:'reload'})))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys()
@@ -16,7 +16,7 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
-  event.respondWith(fetch(request).then(response => {
+  event.respondWith(fetch(request, {cache:'no-cache'}).then(response => {
     if (response.ok) {
       const copy = response.clone();
       caches.open(CACHE).then(cache => cache.put(request, copy));
