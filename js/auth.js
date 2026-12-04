@@ -1,6 +1,7 @@
 'use strict';
 const Auth = {
   ROLES: ['admin','cashier'],
+  MAX_ACTIVE: 2, /* only two people may log in */
   hex: buffer => [...new Uint8Array(buffer)].map(b => b.toString(16).padStart(2, '0')).join(''),
 
   async hash(password, salt) {
@@ -68,7 +69,8 @@ Views.users = async function (root) {
   const users = await DB.all('users');
   root.innerHTML = `<h2>Users</h2><div class="panel">${users.map(u => `<button class="line" data-act="edit" data-id="${esc(u.id)}">
     <span class="grow">${esc(u.name)}</span><span class="muted">${esc(u.role)}${u.active ? '' : ' · disabled'}</span></button>`).join('')}</div>
-    <button class="primary" data-act="add">${icon('plus')}Add user</button>`;
+    <button class="primary" data-act="add" ${users.filter(u => u.active).length >= Auth.MAX_ACTIVE ? 'disabled' : ''}>${icon('plus')}Add user</button>
+    <p class="muted">Up to ${Auth.MAX_ACTIVE} people can log in. To replace someone, open their name and turn off "Can log in".</p>`;
 
   const checkName = (name, id) => {
     if (users.some(u => u.id !== id && u.name.toLowerCase() === name.trim().toLowerCase())) throw new Error('That name is already used.');
@@ -79,6 +81,7 @@ Views.users = async function (root) {
         Auth.requireAdmin();
         const d = Object.fromEntries(new FormData(form));
         checkName(d.name);
+        if ((await DB.all('users')).filter(u => u.active).length >= Auth.MAX_ACTIVE) throw new Error(`Only ${Auth.MAX_ACTIVE} accounts can log in.`);
         await DB.put('users', await Auth.makeUser(d.name, d.password, d.role));
         App.render();
       }}),
@@ -94,6 +97,7 @@ Views.users = async function (root) {
           const next = {...user, name, role:d.get('role'), active:d.has('active')};
           if (!name) throw new Error('Name is required.');
           checkName(name, user.id);
+          if (next.active && !user.active && users.filter(u => u.active).length >= Auth.MAX_ACTIVE) throw new Error(`Only ${Auth.MAX_ACTIVE} accounts can log in.`);
           if (password) {
             const fresh = await Auth.makeUser(name, password, next.role);
             Object.assign(next, {salt:fresh.salt, hash:fresh.hash});
