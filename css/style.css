@@ -1,15 +1,15 @@
 /* ---------- Colours: light and dark ---------- */
 :root{
   color-scheme:light;
-  --bg:#f7f5f3; --surface:#fff; --surface-2:#f1edea; --text:#1d1815; --muted:#71675f; --line:#e9e2dc;
-  --accent:#b8501a; --accent-hover:#9a4114; --accent-text:#9a4114; --soft:#fbece1; --on-accent:#fff;
-  --danger:#b3261e; --warn:#8f5600; --shadow:0 1px 2px #2b140a0a,0 4px 14px #2b140a0d; --glass:#ffffffe6;
+  --bg:#fdf6f4; --surface:#fff; --surface-2:#fcebee; --text:#2a1a20; --muted:#75626a; --line:#f2dfe2;
+  --accent:#c2255c; --accent-hover:#a61e4d; --accent-text:#a61e4d; --soft:#fde7ee; --on-accent:#fff; --tint:#ffd9e4; --tint-2:#ffe9c7;
+  --danger:#b3261e; --warn:#8f5600; --shadow:0 1px 2px #5a1a300d,0 8px 22px #5a1a3012; --glass:#ffffffe6;
 }
 :root[data-theme=dark]{
   color-scheme:dark;
-  --bg:#121110; --surface:#1c1a19; --surface-2:#262321; --text:#f3efec; --muted:#a89f97; --line:#332f2c;
-  --accent:#f08a4b; --accent-hover:#ff9d63; --accent-text:#ffab76; --soft:#3a2418; --on-accent:#1f0f05;
-  --danger:#ff8a80; --warn:#f2c063; --shadow:0 1px 2px #0006,0 6px 18px #0004; --glass:#1c1a19e6;
+  --bg:#161113; --surface:#211a1d; --surface-2:#2d2328; --text:#f7eef1; --muted:#b4a2a9; --line:#3b2e34;
+  --accent:#ff8fb1; --accent-hover:#ffabc5; --accent-text:#ffa3c0; --soft:#43212e; --on-accent:#2b0713; --tint:#3d1c29; --tint-2:#2f2414;
+  --danger:#ff8a80; --warn:#f2c063; --shadow:0 1px 2px #0006,0 8px 22px #0005; --glass:#211a1de6;
 }
 
 /* ---------- Base ---------- */
@@ -139,3 +139,28 @@ dialog[open]::backdrop,#toast:not(:empty){animation:fade .18s ease-out}
   #who{display:none}
   h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 }
+
+/* ---------- Shop look: soft background taken from the logo colours ---------- */
+body{min-height:100vh}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(520px 380px at 0% 0%,var(--tint),transparent 70%),radial-gradient(520px 420px at 100% 100%,var(--tint-2),transparent 70%)}
+h1{font-size:18px;font-weight:700;color:var(--accent-text)}
+.panel,.card{border-radius:20px}
+button,.btn,input,select,textarea{border-radius:14px}
+button.line{border-radius:0}
+button.primary:not(:disabled){box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 28%,transparent)}
+.initial{font-size:38px;font-weight:700;color:var(--accent-text);opacity:.75}
+.hello{margin:0 0 16px}
+.hello h2{margin:0}
+@media print{body::before{display:none}}
+
+/* ---------- Floating bottom menu with a pill behind the open page ---------- */
+nav{left:50%;right:auto;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(440px,calc(100% - 24px));
+  gap:4px;padding:7px;border:1px solid var(--line);border-radius:999px;box-shadow:0 10px 30px #0000002e}
+nav button,nav button.on{border-radius:999px;min-width:0;min-height:54px}
+nav button svg{width:22px;height:22px}
+nav button.on{box-shadow:none}
+main{padding-bottom:116px}
+.orderbar{bottom:calc(92px + env(safe-area-inset-bottom))}
+main:has(.orderbar:not([hidden])){padding-bottom:170px}
+#toast{bottom:96px}

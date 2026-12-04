@@ -8,7 +8,10 @@ Views.dashboard = async function (root) {
   const list = items => `<div class="panel">${items.map(p => `<div class="line"><span class="grow">${esc(p.name)}</span>
     <span class="muted">${esc(Products.status(p))}</span></div>`).join('') || '<span class="muted">None.</span>'}</div>`;
 
-  root.innerHTML = `<h2>Today</h2>
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  root.innerHTML = `<div class="hello"><h2>${greeting}, ${esc(App.user.name)}</h2>
+    <span class="muted">${esc(new Date().toLocaleDateString('en-PH', {dateStyle:'full'}))}</span></div>
     ${Auth.isAdmin() && Backup.isDue(sales) ? '<div class="panel row between"><span class="warn">Time to back up your records.</span><button data-act="goBackup">Back up</button></div>' : ''}
     <div class="panel row between"><span>Store hours<br><span class="muted">Opened: ${esc(day?.open || '—')} · Closed: ${esc(day?.close || '—')}
       <br>Normal opening 4:00 AM · target closing 12:00 PM</span></span><button data-act="hours">Record</button></div>

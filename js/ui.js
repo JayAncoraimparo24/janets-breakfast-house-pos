@@ -126,7 +126,7 @@ const Theme = {
   apply() {
     const dark = Theme.get() === 'dark';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    document.querySelector('meta[name=theme-color]').content = dark ? '#1c1a19' : '#ffffff';
+    document.querySelector('meta[name=theme-color]').content = dark ? '#211a1d' : '#ffffff';
     const button = $('themeBtn');
     button.innerHTML = icon(dark ? 'sun' : 'moon');
     button.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');

@@ -14,7 +14,7 @@ const Products = {
   },
   card(p, blob, act, disabled) {
     return `<button class="card" data-act="${act}" data-id="${esc(p.id)}" ${disabled ? 'disabled' : ''}>
-      <div class="pic">${Images.tag(blob, p.name)}</div>
+      <div class="pic">${blob ? Images.tag(blob, p.name) : `<span class="initial" aria-hidden="true">${esc(p.name.charAt(0).toUpperCase())}</span>`}</div>
       <div class="info"><span class="strong">${esc(p.name)}</span>
       <span class="strong">${p.price === null ? 'No price yet' : peso(p.price)}</span>
       <span class="muted ${Products.isOut(p) ? 'bad' : Products.isLow(p) ? 'warn' : ''}">${esc(Products.status(p))}${p.category ? ' · ' + esc(p.category) : ''}</span></div></button>`;
