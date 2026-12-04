@@ -100,7 +100,7 @@ const Auth = {
     const users = (await DB.all('users')).filter(u => u.active);
     const first = users.length === 0;
     root.innerHTML = `<form class="panel stack auth">
-      <h2>${first ? 'Create the Admin account' : "J's Kitchen"}</h2>
+      <h2 class="${first ? '' : 'sr'}">${first ? 'Create the Admin account' : "J's Kitchen"}</h2>
       ${field('Username', first ? 'name' : 'user', '', 'maxlength="40" autocomplete="username" autocapitalize="off"')}
       ${field('Password', 'password', '', `type="password" autocomplete="${first ? 'new-password' : 'current-password'}"`)}
       ${first ? '<span class="muted">Check the password with the eye button. A forgotten Admin password cannot be recovered.</span>' : ''}

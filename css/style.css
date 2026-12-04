@@ -173,5 +173,25 @@ body:has(.orderbar:not([hidden])) #scrollBtn{bottom:calc(156px + env(safe-area-i
 @media (min-width:880px){body:has(.orderbar:not([hidden])) #scrollBtn{bottom:94px}}
 @media print{#scrollBtn{display:none}}
 
-/* The logo's dark lettering needs a light backing in dark mode only */
-:root[data-theme=dark] .auth::before,:root[data-theme=dark] h1::before{background-color:#fdf3f4;background-size:94%}
+
+/* The logo already says the shop name, so the text is hidden but still read by screen readers */
+h1{font-size:0}
+h1::before{width:96px;height:62px;margin:0}
+.auth h2.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* Flat design: no shadows or background glows */
+*,*::before,*::after{box-shadow:none!important;text-shadow:none!important}
+body::before{content:none}
+
+/* ---------- Soft, quick motion ---------- */
+body,header,nav,.panel,.card,button,.btn,input,select,textarea{transition:background-color .25s ease,border-color .25s ease,color .25s ease,transform .15s ease,opacity .2s ease}
+.enter .panel,.enter .grid>.card{animation:rise .28s ease-out backwards}
+.enter .grid>:nth-child(2),.enter .stats>:nth-child(2){animation-delay:.04s}
+.enter .grid>:nth-child(3),.enter .stats>:nth-child(3){animation-delay:.08s}
+.enter .grid>:nth-child(4),.enter .stats>:nth-child(4){animation-delay:.12s}
+.enter .grid>:nth-child(n+5),.enter .stats>:nth-child(n+5){animation-delay:.16s}
+nav button.on svg{animation:bump .3s ease-out}
+#scrollBtn:not([hidden]),.orderbar:not([hidden]){animation:rise .22s ease-out}
+.auth{animation:rise .3s ease-out}
+@keyframes bump{50%{transform:translateY(-3px) scale(1.12)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

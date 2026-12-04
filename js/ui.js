@@ -162,7 +162,7 @@ Theme.apply();
 
 /* Icons for buttons, headings and totals, matched by their label */
 const LABEL_ICONS = {
-  'Record':'clock', 'Pay':'banknote', 'Complete sale':'check', 'Save':'save', 'Save as pending':'clock', 'Confirm payment':'check',
+  'Cancel':'cancel', 'Close':'cancel', 'Record':'clock', 'Pay':'banknote', 'Complete sale':'check', 'Save':'save', 'Save as pending':'clock', 'Confirm payment':'check',
   'Cancel sale':'cancel', 'Print':'printer', 'Back up':'download', 'Download backup':'download', 'Download':'download',
   'Restore from file':'upload', 'Restore':'upload', 'Upload / replace':'upload', 'Take photo':'camera', 'Choose picture':'image',
   'Log in':'login', 'Create account':'check', 'Light / Dark':'sunMoon', 'Dine-in':'dine', 'Takeout':'bag',
