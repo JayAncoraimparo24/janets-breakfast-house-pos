@@ -211,3 +211,7 @@ nav button.on svg{animation:bump .3s ease-out}
   #printArea{width:48mm;margin:0 auto;padding:2mm 0 8mm}
   #printArea pre.receipt{font:600 2.4mm/1.4 Consolas,"Courier New",monospace;color:#000;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 }
+
+/* ---------- Logo on the receipt ---------- */
+.rlogo{display:block;width:170px;max-width:70%;margin:0 auto}
+@media print{.rlogo{width:40mm;max-width:100%;margin:0 auto 2mm;filter:grayscale(1) contrast(1.5)}}

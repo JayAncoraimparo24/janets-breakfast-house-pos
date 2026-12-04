@@ -9,6 +9,9 @@ const Receipts = {
       sale.reference ? `Reference: ${sale.reference}` : '', ' ', 'Salamat po!'].filter(Boolean).join('\n');
   },
 
+  /* The logo carries the shop name, so the two name lines are left out below it */
+  paper: text => `<img class="rlogo" src="assets/logo.png" alt="J's Kitchen"><pre class="receipt">${esc(text.split('\n').slice(3).join('\n'))}</pre>`,
+
   download(filename, content, type) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([content], {type}));
@@ -25,7 +28,7 @@ const Receipts = {
     const proofPart = sale.method === 'Cash' ? '' : `<strong>Customer's payment receipt</strong>
       ${proof ? `<div class="pic qr">${Images.tag(proof, 'Payment receipt')}</div>` : '<span class="muted">No picture yet.</span>'}
       ${!proof || Auth.isAdmin() ? Images.proofButtons() : ''}`;
-    modal('Receipt', `<pre class="receipt">${esc(text)}</pre>${proofPart}<div class="row">
+    modal('Receipt', `${Receipts.paper(text)}${proofPart}<div class="row">
       <button type="button" data-do="print">Print</button><button type="button" data-do="save">Save</button>
       ${sale.status === 'pending' ? '<button type="button" class="primary" data-do="confirm">Confirm payment</button>' : ''}
       ${sale.status !== 'cancelled' && Auth.isAdmin() ? '<button type="button" class="danger" data-do="cancel">Cancel sale</button>' : ''}</div>`,
@@ -35,7 +38,12 @@ const Receipts = {
           Receipts.show(id);
         }, error => form.querySelector('.error').textContent = error.message);
         const run = {
-          print: () => { $('printArea').innerHTML = `<pre class="receipt">${esc(text)}</pre>`; window.print(); },
+          print: async () => {
+            $('printArea').innerHTML = Receipts.paper(text);
+            /* Wait for the logo, or it can be missing on paper */
+            await $('printArea').querySelector('img')?.decode().catch(() => {});
+            window.print();
+          },
           save: () => Receipts.download(`receipt-${sale.id}.txt`, text, 'text/plain'),
           confirm: async () => {
             if (!window.confirm(`Was ${peso(sale.total)} really received via ${sale.method}?`)) return;
