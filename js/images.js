@@ -37,6 +37,27 @@ const Images = {
     return Images.draw(b, (b.width - sw) / 2, (b.height - sh) / 2, sw, sh, width, Math.round(width * 3 / 4), 'image/webp', .8);
   },
 
+  /* Payment receipt: whole picture kept, small enough to store many */
+  async proof(file) {
+    const b = await Images.load(file);
+    const scale = Math.min(1, 1200 / Math.max(b.width, b.height));
+    return Images.draw(b, 0, 0, b.width, b.height, Math.round(b.width * scale), Math.round(b.height * scale), 'image/jpeg', .75);
+  },
+
+  /* Camera and gallery buttons. onPick receives the compressed picture. */
+  proofButtons: () => `<div class="row">
+    <label class="btn">${icon('camera')}Take photo<input type="file" data-proof accept="image/*" capture="environment" hidden></label>
+    <label class="btn">${icon('upload')}Choose picture<input type="file" data-proof accept="${Images.ACCEPT}" hidden></label></div>`,
+  onProof(root, onPick, onError) {
+    root.querySelectorAll('[data-proof]').forEach(input => input.onchange = async () => {
+      const file = input.files[0];
+      input.value = '';
+      if (!file) return;
+      try { await onPick(await Images.proof(file)); }
+      catch (error) { onError(error); }
+    });
+  },
+
   /* QR code: never cropped, lossless so it stays scannable */
   async qr(file) {
     const b = await Images.load(file);

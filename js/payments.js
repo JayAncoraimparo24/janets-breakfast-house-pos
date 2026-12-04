@@ -4,10 +4,11 @@ const Payments = {
   QR: ['GCash','GoTyme'],
 
   /* Save a sale. Stock is deducted only when it is paid, in the same transaction. */
-  async record(sale) {
-    await DB.tx(['sales','products','logs'], async s => {
+  async record(sale, proof) {
+    await DB.tx(['sales','products','logs','proofs'], async s => {
       if (sale.status === 'paid') await Inventory.move(s, sale.items, -1, 'sale', sale.id);
       s('sales').add(sale);
+      if (proof) s('proofs').put({saleId:sale.id, blob:proof});
     });
   },
 
@@ -36,6 +37,7 @@ const Payments = {
   /* order: {items, total, orderType}. onDone(sale) runs after saving. */
   async checkout(order, onDone) {
     const qr = new Map((await DB.all('qrCodes')).map(r => [r.method, r.blob]));
+    let proof = null;
     modal(`Payment · ${peso(order.total)}`,
       choices('Payment method', 'method', Payments.METHODS, 'Cash') + '<div class="stack" data-detail></div>',
       {
@@ -44,6 +46,7 @@ const Payments = {
           const detail = form.querySelector('[data-detail]');
           const show = () => {
             const method = form.elements.method.value;
+            proof = null; /* a picture belongs to one payment method */
             if (method === 'Cash') {
               detail.innerHTML = field('Amount received (₱)', 'received', '', 'type="number" step="0.01" min="0" inputmode="decimal"') +
                 '<div class="strong" data-change></div>';
@@ -56,10 +59,18 @@ const Payments = {
                   ? (qr.has(method) ? `<div class="pic qr">${Images.tag(qr.get(method), method + ' QR code')}</div>`
                     : `<span class="bad">No ${method} QR uploaded yet. The Admin can add it in More → Settings.</span>`) : '') +
                 field('Reference number (optional)', 'reference', '', 'maxlength="60"') +
+                '<span class="muted">Picture of the customer\'s payment receipt (optional)</span>' + Images.proofButtons() +
+                '<div class="pic qr" data-proof-preview hidden></div>' +
                 `<label class="check"><input type="checkbox" name="verified">I checked that the payment was received</label>
                 <span class="muted">Not yet received? Save it as pending. Pending sales do not count and do not deduct stock.</span>
                 <button type="button" data-pending>Save as pending</button>`;
               detail.querySelector('[data-pending]').onclick = () => save(form, 'pending');
+              Images.onProof(detail, blob => {
+                proof = blob;
+                const preview = detail.querySelector('[data-proof-preview]');
+                preview.hidden = false;
+                preview.innerHTML = Images.tag(blob, 'Payment receipt');
+              }, error => form.querySelector('.error').textContent = error.message);
             }
           };
           form.elements.method.onchange = show;
@@ -84,7 +95,7 @@ const Payments = {
         } else if (status === 'paid' && !d.has('verified')) {
           throw new Error('Check the box after confirming the payment, or save as pending.');
         }
-        await Payments.record(sale);
+        await Payments.record(sale, method === 'Cash' ? null : proof);
         $('dlg').close();
         await onDone(sale);
       } catch (error) {

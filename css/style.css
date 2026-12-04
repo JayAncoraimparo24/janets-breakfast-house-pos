@@ -55,3 +55,41 @@ dialog::backdrop{background:#0006}
   body>*:not(#printArea){display:none!important}
   #printArea{display:block}
 }
+.password{display:flex;gap:6px}
+.password button{flex:none;width:44px;padding:0}
+label.btn{font-size:15px;color:inherit}
+input[type=checkbox]{accent-color:#1c1c1a}
+/* Line up the top bar with the page content on wide screens */
+header{padding-inline:max(16px,calc((100% - 1068px)/2))}
+
+/* ---------- Colour theme: warm breakfast orange ---------- */
+:root{--accent:#b24c12;--accent-dark:#8f3c0d;--soft:#fbeee4;--line:#eadfd6}
+body{background:#faf7f4}
+header,nav,.panel,.card{border-color:var(--line)}
+h1{color:var(--accent)}
+.panel,.card{box-shadow:0 1px 2px #4a24000d}
+button.primary,button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+nav button.on{background:var(--soft);color:var(--accent-dark);font-weight:600}
+input[type=checkbox]{accent-color:var(--accent)}
+input:focus-visible,select:focus-visible,button:focus-visible,.btn:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+.card .info>.strong+.strong{color:var(--accent-dark)}
+.stats b{color:var(--accent-dark)}
+.auth{padding:24px;margin-top:10vh}
+.auth h2{text-align:center;color:var(--accent)}
+
+/* ---------- Gentle motion ---------- */
+button,.btn,.card,input,select{transition:background-color .15s,border-color .15s,box-shadow .15s,transform .1s,opacity .15s}
+button:not(:disabled):active,.btn:active{transform:scale(.97)}
+@media (hover:hover){
+  button:not(:disabled):not(.primary):not(.on):hover,.btn:hover{background:var(--soft)}
+  button.primary:not(:disabled):hover{background:var(--accent-dark)}
+  button.card:not(:disabled):hover{background:#fff;box-shadow:0 4px 14px #4a24001f;transform:translateY(-2px)}
+}
+.enter{animation:rise .2s ease-out}
+dialog[open]{animation:pop .18s ease-out}
+dialog[open]::backdrop{animation:fade .18s ease-out}
+#toast:not(:empty){animation:fade .2s ease-out}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+@keyframes pop{from{opacity:0;transform:scale(.97)}}
+@keyframes fade{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

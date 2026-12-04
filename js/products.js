@@ -20,6 +20,14 @@ const Products = {
       <span class="muted ${Products.isOut(p) ? 'bad' : Products.isLow(p) ? 'warn' : ''}">${esc(Products.status(p))}${p.category ? ' · ' + esc(p.category) : ''}</span></div></button>`;
   },
 
+  /* Sales and stock history keep their own copy of the name and price */
+  async remove(id) {
+    Auth.requireAdmin();
+    await DB.tx(['products','images'], s => { s('products').delete(id); s('images').delete(id); });
+    delete POS.cart[id];
+    POS.save();
+  },
+
   form(product, image) {
     Auth.requireAdmin();
     const p = product || {id:newId('p'), name:'', category:'', price:null, stock:null, minStock:null, available:true, archived:false};
@@ -27,7 +35,7 @@ const Products = {
     let working = false;
     modal(product ? 'Edit product' : 'Add product',
       `<div class="pic" data-preview>${Images.tag(image, p.name)}</div>
-      <div class="row"><label class="btn">Upload / replace<input type="file" name="file" accept="${Images.ACCEPT}" hidden></label>
+      <div class="row"><label class="btn">${icon('upload')}Upload / replace<input type="file" name="file" accept="${Images.ACCEPT}" hidden></label>
       <button type="button" data-remove>${icon('trash')}Remove photo</button></div>` +
       field('Name', 'name', p.name, 'maxlength="60"') +
       field('Price (₱)', 'price', p.price === null ? '' : (p.price / 100).toFixed(2), 'type="number" step="0.01" min="0" inputmode="decimal"') +
@@ -35,7 +43,7 @@ const Products = {
       field(product ? 'Stock (blank = not tracked)' : 'Initial stock (blank = not tracked)', 'stock', p.stock ?? '', 'type="number" min="0" inputmode="numeric"') +
       field('Low stock alert at (optional)', 'minStock', p.minStock ?? '', 'type="number" min="0" inputmode="numeric"') +
       `<label class="check"><input type="checkbox" name="available" ${p.available ? 'checked' : ''}>Available for sale</label>` +
-      (product ? `<label class="check"><input type="checkbox" name="archived" ${p.archived ? 'checked' : ''}>Archive (hide from POS)</label>` : ''),
+      (product ? `<label class="check"><input type="checkbox" name="archived" ${p.archived ? 'checked' : ''}>Archive (hide from POS)</label><button type="button" class="danger" data-delete>${icon('trash')}Delete product permanently</button>` : ''),
       {
         onOpen: form => {
           const preview = form.querySelector('[data-preview]');
@@ -49,6 +57,12 @@ const Products = {
             working = false;
           };
           form.querySelector('[data-remove]').onclick = () => { pending = null; preview.innerHTML = icon('image'); };
+          const del = form.querySelector('[data-delete]');
+          if (del) del.onclick = async () => {
+            if (!window.confirm(`Delete "${p.name}" and its photo permanently? Past sales are kept.`)) return;
+            try { await Products.remove(p.id); $('dlg').close(); toast('Product deleted.'); App.render(); }
+            catch (error) { form.querySelector('.error').textContent = error.message; }
+          };
         },
         onSubmit: async form => {
           Auth.requireAdmin();

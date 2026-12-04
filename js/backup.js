@@ -15,7 +15,7 @@ const Backup = {
   async create() {
     const data = {app:'janets-pos', version:2, createdAt:new Date().toISOString()};
     for (const name of DB.stores) data[name] = await DB.all(name);
-    for (const name of ['images','qrCodes'])
+    for (const name of ['images','qrCodes','proofs'])
       data[name] = await Promise.all(data[name].map(async ({blob, ...rest}) => ({...rest, data:await Backup.toDataURL(blob)})));
     return data;
   },
@@ -38,13 +38,15 @@ const Backup = {
         && str(s.orderType) && str(s.cashier) && num(s.total) && optional(s.received) && optional(s.change) && items(s.items),
       logs: l => id(l.id) && str(l.date) && str(l.name) && str(l.type) && str(l.user) && optional(l.before) && optional(l.after) && optional(l.qty),
       expenses: e => id(e.id) && str(e.date) && str(e.category) && num(e.amount) && str(e.user),
-      days: x => id(x.date) && str(x.open) && str(x.close)
+      days: x => id(x.date) && str(x.open) && str(x.close),
+      proofs: p => id(p.saleId) && str(p.data)
     };
+    if (d && !d.proofs) d.proofs = []; /* backups made before receipt pictures */
     if (!d || d.app !== 'janets-pos' || d.version !== 2 || !DB.stores.every(name => Array.isArray(d[name]) && d[name].every(r => r && checks[name](r))))
       throw new Error('Not a valid backup file.');
     if (!d.users.some(u => u.active && u.role === 'admin')) throw new Error('This backup has no Admin account.');
     let skipped = 0;
-    for (const name of ['images','qrCodes'])
+    for (const name of ['images','qrCodes','proofs'])
       d[name] = d[name].flatMap(({data, ...rest}) => {
         const blob = Backup.fromDataURL(data);
         if (!blob) { skipped++; return []; }

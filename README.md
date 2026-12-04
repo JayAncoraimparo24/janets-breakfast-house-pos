@@ -9,8 +9,8 @@ Point of Sale and Store Management System for Janet's Family Business
 
 Gamitin palagi ang iisang address at browser. Magkakahiwalay ang data ng bawat address.
 
-## Database (IndexedDB `janets-pos`, version 2)
-users, products, images, qrCodes, sales, logs, expenses, days. Pera ay naka-centavos.
+## Database (IndexedDB `janets-pos`, version 3)
+users, products, images, qrCodes, sales, logs, expenses, days, proofs. Pera ay naka-centavos.
 
 ## Limitasyon
 - Isang device lang; walang sync. Pinapalitan ng restore ang data, hindi pinagsasama.

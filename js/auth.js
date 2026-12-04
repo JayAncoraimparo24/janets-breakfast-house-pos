@@ -14,7 +14,7 @@ const Auth = {
   async makeUser(name, password, role) {
     name = name.trim();
     if (!name) throw new Error('Name is required.');
-    if (password.length < 6) throw new Error('Password must be at least 6 characters.');
+    if (password.length < 8) throw new Error('Password must be at least 8 characters.');
     if (!Auth.ROLES.includes(role)) throw new Error('Choose a role.');
     const salt = Auth.hex(crypto.getRandomValues(new Uint8Array(16)));
     return {id:newId('u'), name, role, salt, hash:await Auth.hash(password, salt), active:true};
@@ -23,12 +23,49 @@ const Auth = {
   isAdmin: () => App.user?.role === 'admin',
   requireAdmin() { if (!Auth.isAdmin()) throw new Error('Admin access only.'); },
 
+  IDLE_MS: 10 * 60 * 1000,  /* log out after 10 minutes without touching the app */
+  MAX_TRIES: 5,
+  LOCK_MS: 60 * 1000,
+
+  touch() { if (App.user) sessionStorage.setItem('lastActive', Date.now()); },
+  isIdle: () => Date.now() - Number(sessionStorage.getItem('lastActive') || 0) > Auth.IDLE_MS,
+
   async resume() {
     const user = await DB.get('users', sessionStorage.getItem('userId') || '');
-    App.user = user && user.active ? user : null;
+    App.user = user && user.active && !Auth.isIdle() ? user : null;
   },
-  start(user) { App.user = user; sessionStorage.setItem('userId', user.id); App.go('dashboard'); },
-  logout() { App.user = null; sessionStorage.removeItem('userId'); if ($('dlg').open) $('dlg').close(); App.render(); },
+  start(user) { App.user = user; sessionStorage.setItem('userId', user.id); Auth.touch(); App.go('dashboard'); },
+  logout() {
+    App.user = null;
+    sessionStorage.removeItem('userId');
+    if ($('dlg').open) $('dlg').close();
+    /* Leave nothing private on the page */
+    $('dlg').innerHTML = $('printArea').innerHTML = '';
+    App.shown = null;
+    App.render();
+  },
+
+  watchIdle() {
+    const check = () => {
+      if (!App.user) return;
+      if (!Auth.isIdle()) return Auth.touch();
+      Auth.logout();
+      toast('Logged out after 10 minutes of no activity.');
+    };
+    ['pointerdown','keydown'].forEach(type => document.addEventListener(type, check, true));
+    setInterval(() => { if (App.user && Auth.isIdle()) check(); }, 15000);
+  },
+
+  /* Slow down password guessing. Failed tries are remembered across refreshes. */
+  guard() {
+    const wait = Number(localStorage.getItem('lockedUntil') || 0) - Date.now();
+    if (wait > 0) throw new Error(`Too many tries. Wait ${Math.ceil(wait / 1000)} seconds.`);
+  },
+  failed() {
+    const tries = Number(localStorage.getItem('failedTries') || 0) + 1;
+    localStorage.setItem('failedTries', tries >= Auth.MAX_TRIES ? 0 : tries);
+    if (tries >= Auth.MAX_TRIES) localStorage.setItem('lockedUntil', Date.now() + Auth.LOCK_MS);
+  },
 
   /* Shown when nobody is logged in: first-time setup or login */
   async screen(root) {
@@ -36,27 +73,29 @@ const Auth = {
     const first = users.length === 0;
     root.innerHTML = `<form class="panel stack auth">
       <h2>${first ? 'Create the Admin account' : "Janet's Breakfast House"}</h2>
-      ${first ? field('Name', 'name', '', 'maxlength="40" autocomplete="off"')
-              : choices('User', 'user', users.map(u => u.name), localStorage.getItem('lastUser'))}
+      ${field('Username', first ? 'name' : 'user', '', 'maxlength="40" autocomplete="username" autocapitalize="off"')}
       ${field('Password', 'password', '', `type="password" autocomplete="${first ? 'new-password' : 'current-password'}"`)}
-      ${first ? field('Repeat password', 'repeat', '', 'type="password" autocomplete="new-password"') +
-        '<span class="muted">Keep this password safe. A forgotten Admin password cannot be recovered.</span>' : ''}
+      ${first ? '<span class="muted">Check the password with the eye button. A forgotten Admin password cannot be recovered.</span>' : ''}
       <div class="error" role="alert"></div>
       <button class="primary">${first ? 'Create account' : 'Log in'}</button></form>`;
     const form = root.firstElementChild;
+    passwordEyes(form);
     form.onsubmit = async event => {
       event.preventDefault();
       const data = Object.fromEntries(new FormData(form));
       try {
         let user;
         if (first) {
-          if (data.password !== data.repeat) throw new Error('Passwords do not match.');
           user = await Auth.makeUser(data.name, data.password, 'admin');
           await DB.put('users', user);
         } else {
-          user = users.find(u => u.name === data.user);
-          if (!user || await Auth.hash(data.password, user.salt) !== user.hash) throw new Error('Wrong password.');
-          localStorage.setItem('lastUser', user.name);
+          Auth.guard();
+          user = users.find(u => u.name.toLowerCase() === data.user.trim().toLowerCase());
+          if (!user || await Auth.hash(data.password, user.salt) !== user.hash) {
+            Auth.failed();
+            throw new Error('Wrong username or password.');
+          }
+          localStorage.removeItem('failedTries');
         }
         Auth.start(user);
       } catch (error) { form.querySelector('.error').textContent = error.message; }
@@ -76,7 +115,7 @@ Views.users = async function (root) {
     if (users.some(u => u.id !== id && u.name.toLowerCase() === name.trim().toLowerCase())) throw new Error('That name is already used.');
   };
   actions(root, {
-    add: () => modal('Add user', field('Name', 'name', '', 'maxlength="40"') + field('Password', 'password', '', 'type="password" autocomplete="new-password"') +
+    add: () => modal('Add user', field('Username', 'name', '', 'maxlength="40"') + field('Password', 'password', '', 'type="password" autocomplete="new-password"') +
       choices('Role', 'role', Auth.ROLES, 'cashier'), {onSubmit: async form => {
         Auth.requireAdmin();
         const d = Object.fromEntries(new FormData(form));
@@ -87,7 +126,7 @@ Views.users = async function (root) {
       }}),
     edit: ({id}) => {
       const user = users.find(u => u.id === id);
-      modal('Edit user', field('Name', 'name', user.name, 'maxlength="40"') +
+      modal('Edit user', field('Username', 'name', user.name, 'maxlength="40"') +
         field('New password (leave blank to keep)', 'password', '', 'type="password" autocomplete="new-password"') +
         choices('Role', 'role', Auth.ROLES, user.role) +
         `<label class="check"><input type="checkbox" name="active" ${user.active ? 'checked' : ''}>Can log in</label>`,

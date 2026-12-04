@@ -21,11 +21,19 @@ const Receipts = {
     const sale = await DB.get('sales', id);
     if (!sale) return toast('Sale not found.');
     const text = Receipts.text(sale);
-    modal('Receipt', `<pre class="receipt">${esc(text)}</pre><div class="row">
+    const proof = (await DB.get('proofs', id))?.blob;
+    const proofPart = sale.method === 'Cash' ? '' : `<strong>Customer's payment receipt</strong>
+      ${proof ? `<div class="pic qr">${Images.tag(proof, 'Payment receipt')}</div>` : '<span class="muted">No picture yet.</span>'}
+      ${!proof || Auth.isAdmin() ? Images.proofButtons() : ''}`;
+    modal('Receipt', `<pre class="receipt">${esc(text)}</pre>${proofPart}<div class="row">
       <button type="button" data-do="print">Print</button><button type="button" data-do="save">Save</button>
       ${sale.status === 'pending' ? '<button type="button" class="primary" data-do="confirm">Confirm payment</button>' : ''}
       ${sale.status !== 'cancelled' && Auth.isAdmin() ? '<button type="button" class="danger" data-do="cancel">Cancel sale</button>' : ''}</div>`,
       {onOpen: form => {
+        Images.onProof(form, async blob => {
+          await DB.put('proofs', {saleId:id, blob});
+          Receipts.show(id);
+        }, error => form.querySelector('.error').textContent = error.message);
         const run = {
           print: () => { $('printArea').innerHTML = `<pre class="receipt">${esc(text)}</pre>`; window.print(); },
           save: () => Receipts.download(`receipt-${sale.id}.txt`, text, 'text/plain'),

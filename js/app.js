@@ -1,11 +1,11 @@
 'use strict';
 const NAV = [['dashboard','home','Dashboard'], ['pos','cart','POS'], ['history','receipt','History'], ['more','menu','More']];
-const MORE = [['products','Products',true], ['inventory','Inventory',false], ['expenses','Expenses',true],
-  ['reports','Sales reports',true], ['users','Users',true], ['settings','Settings & backup',true]];
+const MORE = [['products','Products',true,'box'], ['inventory','Inventory',false,'clipboard'], ['expenses','Expenses',true,'wallet'],
+  ['reports','Sales reports',true,'chart'], ['users','Users',true,'users'], ['settings','Settings & backup',true,'settings']];
 
 Views.more = function (root) {
   root.innerHTML = `<h2>More</h2><div class="panel">${MORE.filter(([, , adminOnly]) => !adminOnly || Auth.isAdmin())
-    .map(([route, label]) => `<button class="line" data-act="go" data-id="${route}">${label}</button>`).join('')}</div>`;
+    .map(([route, label, , name]) => `<button class="line" data-act="go" data-id="${route}">${icon(name)}<span class="grow">${label}</span></button>`).join('')}</div>`;
   actions(root, {go: ({id}) => App.go(id)});
 };
 
@@ -26,6 +26,10 @@ App.render = async function () {
   $('who').textContent = `${App.user.name} (${App.user.role})`;
   const active = NAV.some(n => n[0] === App.route) ? App.route : 'more';
   $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.route === active));
+  /* Animate only when moving to another screen, not on every refresh of it */
+  root.classList.remove('enter');
+  if (App.shown !== App.route) { void root.offsetWidth; root.classList.add('enter'); }
+  App.shown = App.route;
   try { await Views[App.route](root); }
   catch (error) { root.innerHTML = `<div class="panel bad">${esc(error.message)}</div>`; }
 };
@@ -39,6 +43,7 @@ App.render = async function () {
   try {
     await DB.open();
     await Auth.resume();
+    Auth.watchIdle();
     await App.render();
   } catch (error) {
     $('view').innerHTML = `<div class="panel bad">Cannot open local storage: ${esc(error.message)} Do not use private/incognito mode.</div>`;

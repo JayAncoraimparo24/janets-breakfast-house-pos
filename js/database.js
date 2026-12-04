@@ -13,15 +13,15 @@ const upgradeSaleV1 = s => ({id:s.id, date:s.date, paidAt:s.date, status:'paid',
   items:s.items.map(i => ({productId:i.productId || '', name:i.name, qty:i.qty, price:Math.round(i.price * 100)}))});
 
 const DB = {
-  stores: ['users','products','images','qrCodes','sales','logs','expenses','days'],
+  stores: ['users','products','images','qrCodes','sales','logs','expenses','days','proofs'],
   db: null,
 
   open() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open('janets-pos', 2);
+      const request = indexedDB.open('janets-pos', 3);
       request.onupgradeneeded = event => {
         const db = request.result, tx = request.transaction;
-        const keys = {images:'productId', qrCodes:'method', days:'date'};
+        const keys = {images:'productId', qrCodes:'method', days:'date', proofs:'saleId'};
         DB.stores.forEach(name => {
           if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, {keyPath: keys[name] || 'id'});
         });
