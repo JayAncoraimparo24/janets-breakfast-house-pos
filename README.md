@@ -1,5 +1,5 @@
 # janets-breakfast-house-pos
-Point of Sale and Store Management System for Janet's Family Business
+Point of Sale and Store Management System for J's Kitchen (Home Cooking)
 
 ## Paano patakbuhin
 1. Sa Windows, i-double-click ang `start-pos.bat`. Bubukas ang `http://localhost:8080`.

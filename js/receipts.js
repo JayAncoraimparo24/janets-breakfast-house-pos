@@ -2,7 +2,7 @@
 const Receipts = {
   text(sale) {
     const rows = sale.items.map(i => `${i.name}\n  ${i.qty} x ${peso(i.price)} = ${peso(i.qty * i.price)}`);
-    return ["JANET'S BREAKFAST HOUSE", ' ', `ID: ${sale.id}`, `Date: ${when(sale.date)}`, `Cashier: ${sale.cashier}`,
+    return ["J'S KITCHEN", 'Home Cooking', ' ', `ID: ${sale.id}`, `Date: ${when(sale.date)}`, `Cashier: ${sale.cashier}`,
       `Order: ${sale.orderType}`, '--------------------------------', ...rows, '--------------------------------',
       `TOTAL: ${peso(sale.total)}`, `Payment: ${sale.method}`, `Status: ${sale.status.toUpperCase()}`,
       sale.received === null ? '' : `Received: ${peso(sale.received)}\nChange: ${peso(sale.change)}`,

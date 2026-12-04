@@ -1,6 +1,6 @@
 'use strict';
-const CACHE = 'janets-pos-v1';
-const FILES = ['./', 'index.html', 'manifest.json', 'css/style.css', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png',
+const CACHE = 'janets-pos-v2';
+const FILES = ['./', 'index.html', 'manifest.json', 'css/style.css', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/logo.png',
   ...['database','ui','auth','images','products','inventory','payments','pos','receipts','reports','dashboard','expenses','backup','app']
     .map(name => `js/${name}.js`)];
 

@@ -95,9 +95,10 @@ main:has(.orderbar:not([hidden])){padding-bottom:156px}
 .stats .panel:first-child b{font-size:32px}
 
 /* ---------- Login, dialog, receipt, toast ---------- */
-.auth{max-width:370px;margin:10vh auto;padding:28px}
+.auth{max-width:370px;margin:4vh auto;padding:28px}
 .auth h2{text-align:center;margin:0;font-size:20px}
-.auth::before{content:"";width:68px;height:68px;margin:0 auto;border-radius:18px;background:url(../assets/icons/icon-192.png) center/cover}
+.auth::before{content:"";width:100%;aspect-ratio:600/435;border-radius:16px;background:#fff url(../assets/logo.png) center/contain no-repeat}
+h1::before{content:"";display:inline-block;width:44px;height:44px;margin-right:8px;vertical-align:middle;border-radius:9px;background:#fff url(../assets/icons/icon-192.png) center/cover}
 dialog{border:1px solid var(--line);border-radius:22px;padding:20px;width:min(440px,94vw);max-height:92vh;background:var(--surface);color:var(--text);box-shadow:0 24px 60px #0005}
 dialog::backdrop{background:#0008}
 .error{color:var(--danger);font-size:13px}

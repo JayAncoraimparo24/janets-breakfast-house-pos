@@ -1,6 +1,6 @@
 {
-  "name": "Janet's Breakfast House POS",
-  "short_name": "Janet's POS",
+  "name": "J's Kitchen POS",
+  "short_name": "J's Kitchen",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
