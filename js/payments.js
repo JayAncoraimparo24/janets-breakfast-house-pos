@@ -49,11 +49,17 @@ const Payments = {
             proof = null; /* a picture belongs to one payment method */
             if (method === 'Cash') {
               detail.innerHTML = field('Amount received (₱)', 'received', '', 'type="number" step="0.01" min="0" inputmode="decimal"') +
+                '<div class="row">' + [order.total, ...[2000, 5000, 10000, 20000, 50000, 100000].filter(v => v > order.total)].slice(0, 5)
+                  .map((v, i) => `<button type="button" data-cash="${v}">${i ? '₱' + v / 100 : 'Exact'}</button>`).join('') + '</div>' +
                 '<div class="strong" data-change></div>';
               form.elements.received.oninput = e => {
                 const diff = Math.round(Number(e.target.value) * 100) - order.total;
                 detail.querySelector('[data-change]').textContent = e.target.value === '' ? '' : diff < 0 ? `Short by ${peso(-diff)}` : `Change: ${peso(diff)}`;
               };
+              detail.querySelectorAll('[data-cash]').forEach(button => button.onclick = () => {
+                form.elements.received.value = (button.dataset.cash / 100).toFixed(2);
+                form.elements.received.dispatchEvent(new Event('input'));
+              });
             } else {
               detail.innerHTML = (Payments.QR.includes(method)
                   ? (qr.has(method) ? `<div class="pic qr">${Images.tag(qr.get(method), method + ' QR code')}</div>`
