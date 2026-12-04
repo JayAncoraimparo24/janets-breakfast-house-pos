@@ -215,3 +215,8 @@ nav button.on svg{animation:bump .3s ease-out}
 /* ---------- Logo on the receipt ---------- */
 .rlogo{display:block;width:170px;max-width:70%;margin:0 auto}
 @media print{.rlogo{width:40mm;max-width:100%;margin:0 auto 2mm;filter:grayscale(1) contrast(1.5)}}
+
+/* ---------- Floating top bar, a softer oblong to match the bottom menu ---------- */
+header{top:10px;width:min(1068px,calc(100% - 24px));margin:10px auto 0;padding:6px 12px;border:1px solid var(--line);border-radius:16px}
+header[hidden]{display:none}
+.pos aside{top:102px;max-height:calc(100vh - 210px)}
