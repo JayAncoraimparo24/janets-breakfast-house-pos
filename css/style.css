@@ -97,8 +97,8 @@ main:has(.orderbar:not([hidden])){padding-bottom:156px}
 /* ---------- Login, dialog, receipt, toast ---------- */
 .auth{max-width:370px;margin:4vh auto;padding:28px}
 .auth h2{text-align:center;margin:0;font-size:20px}
-.auth::before{content:"";width:100%;aspect-ratio:600/435;border-radius:16px;background:#fff url(../assets/logo.png) center/contain no-repeat}
-h1::before{content:"";display:inline-block;width:76px;height:55px;margin-right:8px;vertical-align:middle;border-radius:10px;background:#fff url(../assets/logo.png) center/contain no-repeat}
+.auth::before{content:"";width:100%;aspect-ratio:600/435;border-radius:16px;background:url(../assets/logo.png) center/contain no-repeat}
+h1::before{content:"";display:inline-block;width:76px;height:55px;margin-right:8px;vertical-align:middle;border-radius:10px;background:url(../assets/logo.png) center/contain no-repeat}
 dialog{border:1px solid var(--line);border-radius:22px;padding:20px;width:min(440px,94vw);max-height:92vh;background:var(--surface);color:var(--text);box-shadow:0 24px 60px #0005}
 dialog::backdrop{background:#0008}
 .error{color:var(--danger);font-size:13px}
@@ -172,3 +172,6 @@ h3 svg,.stats .muted svg{width:16px;height:16px}
 body:has(.orderbar:not([hidden])) #scrollBtn{bottom:calc(156px + env(safe-area-inset-bottom))}
 @media (min-width:880px){body:has(.orderbar:not([hidden])) #scrollBtn{bottom:94px}}
 @media print{#scrollBtn{display:none}}
+
+/* The logo's dark lettering needs a light backing in dark mode only */
+:root[data-theme=dark] .auth::before,:root[data-theme=dark] h1::before{background-color:#fdf3f4;background-size:94%}
