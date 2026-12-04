@@ -6,7 +6,7 @@ const MORE = [['products','Products',true,'box'], ['inventory','Inventory',false
 Views.more = function (root) {
   root.innerHTML = `<h2>More</h2><div class="panel">${MORE.filter(([, , adminOnly]) => !adminOnly || Auth.isAdmin())
     .map(([route, label, , name]) => `<button class="line" data-act="go" data-id="${route}">${icon(name)}<span class="grow">${label}</span></button>`).join('')}
-    <button class="line" data-act="password">${icon('eye')}<span class="grow">Change my password</span></button></div>`;
+    <button class="line" data-act="password">${icon('key')}<span class="grow">Change my password</span></button></div>`;
   actions(root, {go: ({id}) => App.go(id), password: Auth.changePassword});
 };
 

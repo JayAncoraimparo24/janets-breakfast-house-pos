@@ -98,7 +98,7 @@ main:has(.orderbar:not([hidden])){padding-bottom:156px}
 .auth{max-width:370px;margin:4vh auto;padding:28px}
 .auth h2{text-align:center;margin:0;font-size:20px}
 .auth::before{content:"";width:100%;aspect-ratio:600/435;border-radius:16px;background:#fff url(../assets/logo.png) center/contain no-repeat}
-h1::before{content:"";display:inline-block;width:44px;height:44px;margin-right:8px;vertical-align:middle;border-radius:9px;background:#fff url(../assets/icons/icon-192.png) center/cover}
+h1::before{content:"";display:inline-block;width:76px;height:55px;margin-right:8px;vertical-align:middle;border-radius:10px;background:#fff url(../assets/logo.png) center/contain no-repeat}
 dialog{border:1px solid var(--line);border-radius:22px;padding:20px;width:min(440px,94vw);max-height:92vh;background:var(--surface);color:var(--text);box-shadow:0 24px 60px #0005}
 dialog::backdrop{background:#0008}
 .error{color:var(--danger);font-size:13px}
@@ -164,3 +164,11 @@ main{padding-bottom:116px}
 .orderbar{bottom:calc(92px + env(safe-area-inset-bottom))}
 main:has(.orderbar:not([hidden])){padding-bottom:170px}
 #toast{bottom:96px}
+
+/* ---------- Label icons and the scroll button ---------- */
+h3,.stats .muted{display:flex;align-items:center;gap:7px}
+h3 svg,.stats .muted svg{width:16px;height:16px}
+#scrollBtn{position:fixed;right:14px;bottom:calc(94px + env(safe-area-inset-bottom));z-index:3;width:46px;height:46px;min-height:46px;padding:0;border-radius:999px;box-shadow:0 8px 22px #0003}
+body:has(.orderbar:not([hidden])) #scrollBtn{bottom:calc(156px + env(safe-area-inset-bottom))}
+@media (min-width:880px){body:has(.orderbar:not([hidden])) #scrollBtn{bottom:94px}}
+@media print{#scrollBtn{display:none}}
