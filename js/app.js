@@ -28,7 +28,7 @@ App.render = async function () {
   App.user = saved;
   const route = location.hash.slice(1);
   App.route = Object.hasOwn(Views, route) ? route : 'dashboard';
-  $('who').textContent = `${App.user.name} (${App.user.role})`;
+  $('who').textContent = `${shortName(App.user.name)} (${App.user.role})`;
   const active = NAV.some(n => n[0] === App.route) ? App.route : 'more';
   $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.route === active));
   /* Animate only when moving to another screen, not on every refresh of it */

@@ -64,6 +64,8 @@ const toCount = (text, min = 0) => {
   if (String(text).trim() === '' || !Number.isInteger(n) || n < min || n > 1e6) throw new Error(`Enter a whole number (${min} or more).`);
   return n;
 };
+/* "Janet (admin)" is shown as "Janet": the role is already written beside it */
+const shortName = name => name.replace(/\s*\((admin|cashier)\)\s*$/i, '') || name;
 const pad = n => String(n).padStart(2, '0');
 /* Local calendar date, not UTC: the store opens at 4 AM */
 const dayKey = (date = new Date()) => { const d = new Date(date); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
