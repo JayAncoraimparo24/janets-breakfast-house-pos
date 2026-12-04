@@ -195,3 +195,11 @@ nav button.on svg{animation:bump .3s ease-out}
 .auth{animation:rise .3s ease-out}
 @keyframes bump{50%{transform:translateY(-3px) scale(1.12)}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* The login screen is always light so the logo stays readable without a box */
+:root[data-theme=dark]:has(.auth){
+  color-scheme:light;
+  --bg:#fdf6f4; --surface:#fff; --surface-2:#fcebee; --text:#2a1a20; --muted:#75626a; --line:#f2dfe2;
+  --accent:#c2255c; --accent-hover:#a61e4d; --accent-text:#a61e4d; --soft:#fde7ee; --on-accent:#fff; --tint:#ffd9e4; --tint-2:#ffe9c7;
+  --danger:#b3261e; --warn:#8f5600; --shadow:0 1px 2px #5a1a300d,0 8px 22px #5a1a3012; --glass:#ffffffe6;
+}

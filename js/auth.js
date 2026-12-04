@@ -106,10 +106,9 @@ const Auth = {
       ${first ? '<span class="muted">Check the password with the eye button. A forgotten Admin password cannot be recovered.</span>' : ''}
       <div class="error" role="alert"></div>
       <button class="primary">${first ? 'Create account' : 'Log in'}</button>
-      <button type="button" data-theme-switch>Light / Dark</button></form>`;
+      </form>`;
     const form = root.firstElementChild;
     passwordEyes(form);
-    form.querySelector('[data-theme-switch]').onclick = Theme.toggle;
     form.onsubmit = async event => {
       event.preventDefault();
       const data = Object.fromEntries(new FormData(form));
