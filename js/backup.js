@@ -20,6 +20,42 @@ const Backup = {
     return data;
   },
 
+  /* Backup files are locked with a password (PBKDF2 key, AES-GCM encryption) */
+  ITERATIONS: 310000,
+  base64: async bytes => (await Backup.toDataURL(new Blob([bytes]))).split(',')[1] || '',
+  bytes: text => Uint8Array.from(atob(text), c => c.charCodeAt(0)),
+
+  async key(password, salt) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({name:'PBKDF2', hash:'SHA-256', salt, iterations:Backup.ITERATIONS}, base,
+      {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+  },
+
+  async lock(text, password) {
+    const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = await crypto.subtle.encrypt({name:'AES-GCM', iv}, await Backup.key(password, salt), new TextEncoder().encode(text));
+    return JSON.stringify({app:'janets-pos', encrypted:1, salt:await Backup.base64(salt), iv:await Backup.base64(iv), data:await Backup.base64(data)});
+  },
+
+  isLocked(text) {
+    try { return JSON.parse(text).encrypted === 1; } catch { return false; }
+  },
+
+  async unlock(text, password) {
+    try {
+      const file = JSON.parse(text);
+      const key = await Backup.key(password, Backup.bytes(file.salt));
+      return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM', iv:Backup.bytes(file.iv)}, key, Backup.bytes(file.data)));
+    } catch { throw new Error('Wrong backup password, or the file is damaged.'); }
+  },
+
+  /* Due when there are sales newer than the last backup and it is over a day old */
+  isDue(sales) {
+    const last = localStorage.getItem('lastBackup');
+    if (!last) return sales.length > 0;
+    return Date.now() - new Date(last) > 24 * 60 * 60 * 1000 && sales.some(s => s.date > last);
+  },
+
   /* Validate everything first, so a bad file never erases current data */
   parse(text) {
     let d;
@@ -76,9 +112,9 @@ Views.settings = async function (root) {
     <p class="muted">Scan each uploaded QR once with your own phone to make sure the account name is correct.</p>
     <h3>Backup</h3><div class="panel stack">
       <span class="muted">Last backup: ${lastBackup ? esc(when(lastBackup)) : 'never'}</span>
-      <button data-act="backup">Download backup (JSON)</button>
+      <button data-act="backup">Download backup</button>
       <label class="btn">Restore from file<input type="file" data-restore accept=".json,application/json" hidden></label>
-      <span class="muted">The backup contains all business records and scrambled passwords. Keep it private.</span></div>
+      <span class="muted">The backup is locked with a password you choose. A forgotten backup password cannot be recovered, so write it down.</span></div>
     <h3>One device only</h3><div class="panel muted">All data is stored in this browser on this device. Another phone or computer has its own separate data,
       and restoring a backup replaces data instead of merging it. Clearing browser data erases everything. Back up daily.</div>`;
 
@@ -95,13 +131,20 @@ Views.settings = async function (root) {
     const file = event.target.files[0];
     event.target.value = '';
     if (!file || !confirm('Restore replaces ALL current data, including users. Continue?')) return;
-    try {
+    const apply = async text => {
       Auth.requireAdmin();
-      const {data, skipped} = Backup.parse(await file.text());
+      const {data, skipped} = Backup.parse(text);
       await Backup.restore(data);
       POS.clear();
       Auth.logout();
       toast(skipped ? `Restored. ${skipped} damaged image(s) skipped.` : 'Backup restored. Log in again.');
+    };
+    try {
+      const text = await file.text();
+      /* Older backups have no password */
+      if (!Backup.isLocked(text)) return await apply(text);
+      modal('Open backup', field('Backup password', 'password', '', 'type="password" autocomplete="off"'),
+        {submit:'Restore', onSubmit: async form => apply(await Backup.unlock(text, form.elements.password.value))});
     } catch (error) { toast('Restore failed: ' + error.message); }
   };
   actions(root, {
@@ -110,10 +153,17 @@ Views.settings = async function (root) {
       await DB.remove('qrCodes', id);
       App.render();
     },
-    backup: async () => {
-      Receipts.download(`janets-pos-backup-${dayKey()}.json`, JSON.stringify(await Backup.create()), 'application/json');
-      localStorage.setItem('lastBackup', new Date().toISOString());
-      App.render();
-    }
+    backup: () => modal('Download backup',
+      field('Backup password (8 or more characters)', 'password', '', 'type="password" autocomplete="off"') +
+      '<span class="muted">Check it with the eye button. You will need it to restore this file.</span>',
+      {submit:'Download', onSubmit: async form => {
+        Auth.requireAdmin();
+        const password = form.elements.password.value;
+        Auth.checkPassword(App.user.name, password);
+        const file = await Backup.lock(JSON.stringify(await Backup.create()), password);
+        Receipts.download(`janets-pos-backup-${dayKey()}.json`, file, 'application/json');
+        localStorage.setItem('lastBackup', new Date().toISOString());
+        App.render();
+      }})
   });
 };

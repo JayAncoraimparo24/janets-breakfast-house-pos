@@ -52,7 +52,7 @@ const Payments = {
                 '<div class="strong" data-change></div>';
               form.elements.received.oninput = e => {
                 const diff = Math.round(Number(e.target.value) * 100) - order.total;
-                detail.querySelector('[data-change]').textContent = e.target.value === '' ? '' : diff < 0 ? `Kulang: ${peso(-diff)}` : `Change: ${peso(diff)}`;
+                detail.querySelector('[data-change]').textContent = e.target.value === '' ? '' : diff < 0 ? `Short by ${peso(-diff)}` : `Change: ${peso(diff)}`;
               };
             } else {
               detail.innerHTML = (Payments.QR.includes(method)

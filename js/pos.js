@@ -18,9 +18,10 @@ Views.pos = async function (root) {
   const categories = ['All', ...new Set(products.map(p => p.category).filter(Boolean))];
   if (!categories.includes(POS.category)) POS.category = 'All';
 
-  root.innerHTML = `<input type="search" placeholder="Search product" aria-label="Search product" value="${esc(POS.search)}">
-    <div class="row" data-cats style="margin:10px 0"></div><div class="grid" data-grid></div>
-    <h3>Current order</h3><div class="panel" data-cart></div>`;
+  root.innerHTML = `<div class="pos"><section><input type="search" placeholder="Search product" aria-label="Search product" value="${esc(POS.search)}">
+    <div class="row" data-cats style="margin:10px 0"></div><div class="grid" data-grid></div></section>
+    <aside data-order><h3>Current order</h3><div class="panel" data-cart></div></aside></div>
+    <button class="primary orderbar" data-act="showOrder" hidden></button>`;
   const $q = selector => root.querySelector(selector);
 
   function drawGrid() {
@@ -39,6 +40,10 @@ Views.pos = async function (root) {
 
   function drawCart() {
     const items = lines();
+    /* Phone shortcut to the order below the product list */
+    const bar = $q('.orderbar'), count = items.reduce((n, x) => n + x.qty, 0);
+    bar.hidden = !count;
+    bar.innerHTML = `<span>View order (${count})</span><strong>${peso(total(items))}</strong>`;
     $q('[data-cart]').innerHTML = !items.length ? '<span class="muted">Tap a product to add it.</span>' :
       items.map(x => `<div class="line"><span class="grow">${esc(x.p.name)}<br><span class="muted">${peso((x.p.price || 0) * x.qty)}</span>
         <span class="bad">${problem(x)}</span></span>
@@ -62,6 +67,7 @@ Views.pos = async function (root) {
 
   $q('input[type=search]').oninput = e => { POS.search = e.target.value; drawGrid(); };
   actions(root, {
+    showOrder: () => $q('[data-order]').scrollIntoView({behavior:'smooth', block:'center'}),
     category: ({id}) => { POS.category = id; drawGrid(); },
     add: ({id}) => change(id, 1),
     more: ({id}) => change(id, 1),

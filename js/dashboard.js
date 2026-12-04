@@ -9,6 +9,7 @@ Views.dashboard = async function (root) {
     <span class="muted">${esc(Products.status(p))}</span></div>`).join('') || '<span class="muted">None.</span>'}</div>`;
 
   root.innerHTML = `<h2>Today</h2>
+    ${Auth.isAdmin() && Backup.isDue(sales) ? '<div class="panel row between"><span class="warn">Time to back up your records.</span><button data-act="goBackup">Back up</button></div>' : ''}
     <div class="panel row between"><span>Store hours<br><span class="muted">Opened: ${esc(day?.open || '—')} · Closed: ${esc(day?.close || '—')}
       <br>Normal opening 4:00 AM · target closing 12:00 PM</span></span><button data-act="hours">Record</button></div>
     <div class="stats">${Reports.stat('Total sales', peso(r.total))}${Reports.stat('Transactions', r.count)}
@@ -22,6 +23,7 @@ Views.dashboard = async function (root) {
 
   actions(root, {
     receipt: ({id}) => Receipts.show(id),
+    goBackup: () => App.go('settings'),
     hours: () => {
       const now = `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
       modal('Actual store hours', field('Opening time', 'open', day?.open || now, 'type="time"') +

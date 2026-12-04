@@ -5,8 +5,9 @@ const MORE = [['products','Products',true,'box'], ['inventory','Inventory',false
 
 Views.more = function (root) {
   root.innerHTML = `<h2>More</h2><div class="panel">${MORE.filter(([, , adminOnly]) => !adminOnly || Auth.isAdmin())
-    .map(([route, label, , name]) => `<button class="line" data-act="go" data-id="${route}">${icon(name)}<span class="grow">${label}</span></button>`).join('')}</div>`;
-  actions(root, {go: ({id}) => App.go(id)});
+    .map(([route, label, , name]) => `<button class="line" data-act="go" data-id="${route}">${icon(name)}<span class="grow">${label}</span></button>`).join('')}
+    <button class="line" data-act="password">${icon('eye')}<span class="grow">Change my password</span></button></div>`;
+  actions(root, {go: ({id}) => App.go(id), password: Auth.changePassword});
 };
 
 App.go = function (route) {
@@ -21,6 +22,10 @@ App.render = async function () {
   $('topbar').hidden = $('nav').hidden = !loggedIn;
   if (!loggedIn) return Auth.screen(root);
 
+  /* A disabled or edited account takes effect right away */
+  const saved = await DB.get('users', App.user.id);
+  if (!saved || !saved.active) return Auth.logout();
+  App.user = saved;
   const route = location.hash.slice(1);
   App.route = Object.hasOwn(Views, route) ? route : 'dashboard';
   $('who').textContent = `${App.user.name} (${App.user.role})`;

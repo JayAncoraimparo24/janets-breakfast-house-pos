@@ -11,10 +11,37 @@ const Auth = {
     return Auth.hex(await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt:encoder.encode(salt), iterations:150000}, key, 256));
   },
 
+  /* Rejects the passwords people guess first */
+  checkPassword(name, password) {
+    const lower = password.toLowerCase();
+    if (password.length < 8) throw new Error('Password must be at least 8 characters.');
+    if (/^\d+$/.test(password)) throw new Error('Do not use numbers only.');
+    if (/^(.)\1+$/.test(password) || /^(password|qwerty|abcd|1234|admin|janet)[0-9!@.]*$/.test(lower) || lower === name.trim().toLowerCase())
+      throw new Error('That password is too easy to guess.');
+  },
+
+  /* Anyone can change their own password, after typing the current one */
+  changePassword() {
+    const input = (label, name) => field(label, name, '', 'type="password" autocomplete="off"');
+    modal('Change my password', input('Current password', 'current') + input('New password', 'next'), {onSubmit: async form => {
+      const d = new FormData(form);
+      Auth.guard();
+      const user = await DB.get('users', App.user.id);
+      if (await Auth.hash(d.get('current'), user.salt) !== user.hash) {
+        Auth.failed();
+        throw new Error('Current password is wrong.');
+      }
+      const fresh = await Auth.makeUser(user.name, d.get('next'), user.role);
+      App.user = {...user, salt:fresh.salt, hash:fresh.hash};
+      await DB.put('users', App.user);
+      toast('Password changed.');
+    }});
+  },
+
   async makeUser(name, password, role) {
     name = name.trim();
     if (!name) throw new Error('Name is required.');
-    if (password.length < 8) throw new Error('Password must be at least 8 characters.');
+    Auth.checkPassword(name, password);
     if (!Auth.ROLES.includes(role)) throw new Error('Choose a role.');
     const salt = Auth.hex(crypto.getRandomValues(new Uint8Array(16)));
     return {id:newId('u'), name, role, salt, hash:await Auth.hash(password, salt), active:true};
@@ -63,8 +90,9 @@ const Auth = {
   },
   failed() {
     const tries = Number(localStorage.getItem('failedTries') || 0) + 1;
-    localStorage.setItem('failedTries', tries >= Auth.MAX_TRIES ? 0 : tries);
-    if (tries >= Auth.MAX_TRIES) localStorage.setItem('lockedUntil', Date.now() + Auth.LOCK_MS);
+    localStorage.setItem('failedTries', tries);
+    /* Every further 5 wrong tries waits longer: 1, 2, 3 ... up to 15 minutes */
+    if (tries % Auth.MAX_TRIES === 0) localStorage.setItem('lockedUntil', Date.now() + Auth.LOCK_MS * Math.min(15, tries / Auth.MAX_TRIES));
   },
 
   /* Shown when nobody is logged in: first-time setup or login */
@@ -77,9 +105,11 @@ const Auth = {
       ${field('Password', 'password', '', `type="password" autocomplete="${first ? 'new-password' : 'current-password'}"`)}
       ${first ? '<span class="muted">Check the password with the eye button. A forgotten Admin password cannot be recovered.</span>' : ''}
       <div class="error" role="alert"></div>
-      <button class="primary">${first ? 'Create account' : 'Log in'}</button></form>`;
+      <button class="primary">${first ? 'Create account' : 'Log in'}</button>
+      <button type="button" data-theme-switch>Light / Dark</button></form>`;
     const form = root.firstElementChild;
     passwordEyes(form);
+    form.querySelector('[data-theme-switch]').onclick = Theme.toggle;
     form.onsubmit = async event => {
       event.preventDefault();
       const data = Object.fromEntries(new FormData(form));
