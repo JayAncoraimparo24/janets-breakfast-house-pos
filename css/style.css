@@ -203,3 +203,11 @@ nav button.on svg{animation:bump .3s ease-out}
   --accent:#c2255c; --accent-hover:#a61e4d; --accent-text:#a61e4d; --soft:#fde7ee; --on-accent:#fff; --tint:#ffd9e4; --tint-2:#ffe9c7;
   --danger:#b3261e; --warn:#8f5600; --shadow:0 1px 2px #5a1a300d,0 8px 22px #5a1a3012; --glass:#ffffffe6;
 }
+
+/* ---------- Receipt sized for 58 mm thermal paper (about 48 mm printable) ---------- */
+@media print{
+  @page{margin:0}
+  html,body{min-height:0;margin:0;padding:0;background:#fff;color:#000}
+  #printArea{width:48mm;margin:0 auto;padding:2mm 0 8mm}
+  #printArea pre.receipt{font:600 2.4mm/1.4 Consolas,"Courier New",monospace;color:#000;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+}
