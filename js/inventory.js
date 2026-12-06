@@ -28,7 +28,9 @@ const Inventory = {
     Auth.requireAdmin();
     await DB.tx(['products','logs'], async s => {
       const p = await DB.req(s('products').get(productId));
+      if (!p) throw new Error('This product no longer exists.');
       const before = p.stock;
+      if (before === stock) return;
       p.stock = stock;
       s('products').put(p);
       s('logs').add(Inventory.log(p, 'manual', before, stock, note));

@@ -31,6 +31,7 @@ const Auth = {
         Auth.failed();
         throw new Error('Current password is wrong.');
       }
+      if (d.get('next') === d.get('current')) throw new Error('Choose a different new password.');
       const fresh = await Auth.makeUser(user.name, d.get('next'), user.role);
       App.user = {...user, salt:fresh.salt, hash:fresh.hash};
       await DB.put('users', App.user);

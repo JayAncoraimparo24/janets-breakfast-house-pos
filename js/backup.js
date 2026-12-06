@@ -67,13 +67,15 @@ const Backup = {
     const items = list => Array.isArray(list) && list.every(i => i && str(i.productId) && str(i.name) && num(i.qty) && num(i.price));
     const checks = {
       users: u => id(u.id) && id(u.name) && Auth.ROLES.includes(u.role) && str(u.salt) && str(u.hash) && typeof u.active === 'boolean',
-      products: p => id(p.id) && str(p.name) && str(p.category) && optional(p.price) && optional(p.stock) && optional(p.minStock),
+      products: p => id(p.id) && str(p.name) && str(p.category) && optional(p.price) && optional(p.stock) && optional(p.minStock)
+        && typeof p.available === 'boolean' && typeof p.archived === 'boolean',
       images: i => id(i.productId) && str(i.data),
       qrCodes: q => Payments.QR.includes(q.method) && str(q.data),
       sales: s => id(s.id) && str(s.date) && ['paid','pending','cancelled'].includes(s.status) && Payments.METHODS.includes(s.method)
-        && str(s.orderType) && str(s.cashier) && num(s.total) && optional(s.received) && optional(s.change) && items(s.items),
+        && str(s.orderType) && str(s.cashier) && num(s.total) && optional(s.received) && optional(s.change) && items(s.items)
+        && (s.status !== 'paid' || str(s.paidAt)),
       logs: l => id(l.id) && str(l.date) && str(l.name) && str(l.type) && str(l.user) && optional(l.before) && optional(l.after) && optional(l.qty),
-      expenses: e => id(e.id) && str(e.date) && str(e.category) && num(e.amount) && str(e.user),
+      expenses: e => id(e.id) && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && str(e.category) && num(e.amount) && str(e.user),
       days: x => id(x.date) && str(x.open) && str(x.close),
       proofs: p => id(p.saleId) && str(p.data)
     };
@@ -81,6 +83,8 @@ const Backup = {
     if (!d || d.app !== 'janets-pos' || d.version !== 2 || !DB.stores.every(name => Array.isArray(d[name]) && d[name].every(r => r && checks[name](r))))
       throw new Error('Not a valid backup file.');
     if (!d.users.some(u => u.active && u.role === 'admin')) throw new Error('This backup has no Admin account.');
+    if (d.users.filter(u => u.active).length > Auth.MAX_ACTIVE) throw new Error(`This backup has more than ${Auth.MAX_ACTIVE} active accounts.`);
+    if (new Set(d.users.map(u => u.name.trim().toLowerCase())).size !== d.users.length) throw new Error('This backup has duplicate usernames.');
     let skipped = 0;
     for (const name of ['images','qrCodes','proofs'])
       d[name] = d[name].flatMap(({data, ...rest}) => {

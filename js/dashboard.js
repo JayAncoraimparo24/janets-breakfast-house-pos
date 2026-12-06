@@ -3,7 +3,7 @@ Views.dashboard = async function (root) {
   const today = dayKey();
   const [sales, products, day] = await Promise.all([DB.all('sales'), Products.list(), DB.get('days', today)]);
   const r = Reports.summary(sales, [], [today, today]);
-  const recent = sales.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+  const recent = [...sales].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
   const pending = sales.filter(s => s.status === 'pending').length;
   const list = items => `<div class="panel">${items.map(p => `<div class="line"><span class="grow">${esc(p.name)}</span>
     <span class="muted">${esc(Products.status(p))}</span></div>`).join('') || '<span class="muted">None.</span>'}</div>`;

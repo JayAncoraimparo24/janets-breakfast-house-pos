@@ -40,7 +40,12 @@ const DB = {
       request.onblocked = () => reject(new Error('Close other tabs of this app, then reload.'));
       request.onsuccess = () => {
         DB.db = request.result;
-        DB.db.onversionchange = () => DB.db.close();
+        /* Another tab is upgrading the database: release it and reload, or later saves would fail */
+        DB.db.onversionchange = () => {
+          DB.db.close();
+          toast('The app was updated. Reloading...');
+          setTimeout(() => location.reload(), 1500);
+        };
         resolve();
       };
       request.onerror = () => reject(request.error);

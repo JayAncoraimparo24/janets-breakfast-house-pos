@@ -25,7 +25,8 @@ Views.expenses = async function (root) {
         Auth.requireAdmin();
         const d = new FormData(f), amount = toCentavos(d.get('amount'));
         if (!amount) throw new Error('Amount must be more than zero.');
-        if (!d.get('date')) throw new Error('Date is required.');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d.get('date'))) throw new Error('Enter a valid date.');
+        if (amount > 100000000) throw new Error('That amount looks too large. Check it.');
         await DB.put('expenses', {id:expense?.id || newId('e'), category:d.get('category'), amount, date:d.get('date'),
           note:d.get('note').trim(), userId:App.user.id, user:App.user.name});
         App.render();
