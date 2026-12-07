@@ -19,7 +19,7 @@ const Refunds = {
     if (!reason) throw new Error('Write the reason for the refund.');
     if (!Payments.METHODS.includes(method)) throw new Error('Choose how the money was returned.');
     if (!Number.isInteger(amount) || amount <= 0) throw new Error('Refund amount must be more than zero.');
-    return DB.tx(['sales','refunds','products','logs','activity'], async s => {
+    return DB.tx(['sales','refunds','products','logs','activity','ingredients','ingredientLogs'], async s => {
       const sale = await DB.req(s('sales').get(saleId));
       if (!sale) throw new Error('Sale not found.');
       if (sale.status !== 'paid') throw new Error('Only paid sales can be refunded.');
@@ -34,8 +34,12 @@ const Refunds = {
       });
       const refund = {id:newId('R'), saleId, number:Orders.numberOf(sale), amount, reason, method, date:new Date().toISOString(),
         items:lines, restocked:restock && lines.length > 0, userId:App.user.id, user:App.user.name};
+      /* Ingredients come back only with the items, and only for sales that took ingredients. The refund remembers what it returned. */
+      const back = refund.restocked && sale.ingredientState === 'used' ? IngredientStock.returnsFor(sale.ingredientUse, lines) : [];
+      if (back.length) refund.ingredientsReturned = back;
       s('refunds').add(refund);
       if (refund.restocked) await Inventory.move(s, lines, 1, 'refund', refund.number);
+      if (back.length) await IngredientStock.restore(s, back, 'refund', refund.number, sale.id);
       Activity.add(s, 'Refund', `${refund.number} ${peso(amount)} via ${method}: ${reason}`);
       return refund;
     });

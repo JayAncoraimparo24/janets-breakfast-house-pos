@@ -13,8 +13,11 @@ const POS = {
 };
 
 Views.pos = async function (root) {
-  const [products, images] = await Promise.all([Products.list(), Images.map()]);
+  const [products, images, ingredientList, recipeList] = await Promise.all([Products.list(), Images.map(), DB.all('ingredients'), DB.all('recipes')]);
   const byId = new Map(products.map(p => [p.id, p]));
+  const ingredients = new Map(ingredientList.map(i => [i.id, i])), recipes = new Map(recipeList.map(r => [r.productId, r]));
+  /* Products in the cart that cannot be made with the ingredients free right now (the sale itself is checked again when saved) */
+  const short = (cart = POS.cart) => IngredientStock.shortages(Object.entries(cart).filter(([id]) => byId.has(id)).map(([productId, qty]) => ({productId, qty})), recipes, ingredients);
   const categories = ['All', ...new Set(products.map(p => p.category).filter(Boolean))];
   if (!categories.includes(POS.category)) POS.category = 'All';
 
@@ -35,7 +38,7 @@ Views.pos = async function (root) {
 
   /* Prices always come from the database, never from the saved cart */
   const lines = () => Object.entries(POS.cart).filter(([id]) => byId.has(id)).map(([id, qty]) => ({p:byId.get(id), qty}));
-  const problem = ({p, qty}) => !Products.canSell(p) ? 'Not available' : p.stock !== null && qty > Products.free(p) ? `Only ${Products.free(p)} left` : '';
+  const problem = ({p, qty}) => !Products.canSell(p) ? 'Not available' : p.stock !== null && qty > Products.free(p) ? `Only ${Products.free(p)} left` : short().get(p.id) || '';
   const total = items => items.reduce((sum, x) => sum + (x.p.price || 0) * x.qty, 0);
 
   function drawCart() {
@@ -60,6 +63,7 @@ Views.pos = async function (root) {
   function change(id, delta) {
     const p = byId.get(id), qty = (POS.cart[id] || 0) + delta;
     if (delta > 0 && p.stock !== null && qty > Products.free(p)) return toast('Not enough stock.');
+    if (delta > 0) { const message = short({...POS.cart, [id]:qty}).get(id); if (message) return toast(message); }
     if (qty > 0) POS.cart[id] = qty; else delete POS.cart[id];
     POS.save();
     drawCart();

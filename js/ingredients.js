@@ -23,6 +23,8 @@ const Ingredients = {
     if (i.minStock !== null && !Ingredients.isAmount(i.minStock)) return 'Minimum stock must be 0 or more, with up to 3 decimals.';
     if (i.cost !== null && !(Number.isInteger(i.cost) && i.cost >= 0 && i.cost <= 1e9)) return 'Cost must be an amount in pesos, 0 or more.';
     if (typeof i.archived !== 'boolean') return 'Archived must be yes or no.';
+    /* Stock held for pending payments (missing on older records means none) */
+    if (i.reserved !== undefined && !(Ingredients.isAmount(i.reserved) && i.reserved <= i.stock)) return 'Held stock must be between 0 and the stock.';
     return '';
   },
 
@@ -31,6 +33,7 @@ const Ingredients = {
     const name = String(input.name ?? '').trim().replace(/\s+/g, ' ');
     const record = {id:existing?.id || newId('ing'), name, nameKey:Ingredients.nameKey(name), unit:input.unit,
       stock:existing ? existing.stock : input.stock, minStock:input.minStock ?? null, cost:input.cost ?? null,
+      reserved:existing?.reserved || 0, /* held stock is changed only by sales, never by this form */
       archived:!!input.archived, updatedAt:new Date().toISOString()};
     const error = Ingredients.problem(record);
     if (error) throw new Error(error);
@@ -40,7 +43,7 @@ const Ingredients = {
   /* input: {id?, name, unit, stock (new only), minStock, cost (centavos per unit), archived} */
   async save(input) {
     Auth.requireAdmin();
-    return DB.tx(['ingredients','recipes','activity'], async s => {
+    return DB.tx(['ingredients','recipes','activity','ingredientLogs'], async s => {
       const existing = input.id ? await DB.req(s('ingredients').get(input.id)) : null;
       if (input.id && !existing) throw new Error('This ingredient no longer exists.');
       const record = Ingredients.build(input, existing);
@@ -50,6 +53,8 @@ const Ingredients = {
       if (existing && existing.unit !== record.unit && await DB.req(s('recipes').index('ingredientIds').count(record.id)) > 0)
         throw new Error('This ingredient is used in a recipe, so its unit cannot be changed.');
       s('ingredients').put(record);
+      /* A new ingredient with starting stock gets its first stock record */
+      if (!existing && record.stock > 0) s('ingredientLogs').add(IngredientStock.log(record, 'initial', 0, record.stock, record.stock, {reason:'Starting stock'}));
       Activity.add(s, existing ? 'Ingredient edited' : 'Ingredient added',
         existing ? `${record.name}${record.archived !== existing.archived ? (record.archived ? ', archived' : ', restored from archive') : ''}`
           : `${record.name}, starting stock ${record.stock} ${record.unit}`);
@@ -118,18 +123,27 @@ const Recipes = {
 
 Views.ingredients = async function (root) {
   Auth.requireAdmin();
-  const [ingredients, products, recipes] = await Promise.all([DB.all('ingredients'), Products.list(), DB.all('recipes')]);
+  const [ingredients, products, recipes, logs] = await Promise.all([DB.all('ingredients'), Products.list(), DB.all('recipes'), DB.all('ingredientLogs')]);
   ingredients.sort((a, b) => a.name.localeCompare(b.name));
   const recipeOf = new Map(recipes.map(r => [r.productId, r]));
   const byId = new Map(ingredients.map(i => [i.id, i]));
+  const statusClass = {ok:'muted', low:'warn', out:'bad'};
+  const statusText = i => `<span class="${statusClass[IngredientStock.status(i)]}">${IngredientStock.STATUS_LABELS[IngredientStock.status(i)]}</span>`;
+  const stockText = i => `${i.stock} ${esc(i.unit)}${i.reserved ? ` (${i.reserved} held)` : ''}`;
+  const alerts = IngredientStock.alerts(ingredients);
+  /* Cost of one serving, or a note that some ingredient has no cost yet */
+  const costText = recipe => { const c = Costing.recipe(recipe, byId); return c.complete ? peso(c.total) + ' per serving' : (c.total ? peso(c.total) + '+ · ' : '') + 'cost incomplete'; };
 
   root.innerHTML = `<div class="row between"><h2>Ingredients</h2><button class="primary" data-act="add">${icon('plus')}Add ingredient</button></div>
-    <div class="panel">${ingredients.map(i => `<button class="line" data-act="edit" data-id="${esc(i.id)}"><span class="grow">${esc(i.name)}${i.archived ? ' · archived' : ''}
+    <h3>Alerts</h3><div class="panel">${alerts.map(i => `<div class="line"><span class="grow">${esc(i.name)}</span>
+      <span>${statusText(i)} · ${IngredientStock.free(i)} ${esc(i.unit)} free</span></div>`).join('') || '<span class="muted">No low or out-of-stock ingredients.</span>'}</div>
+    <h3>Stock (tap to manage)</h3>
+    <div class="panel">${ingredients.map(i => `<button class="line" data-act="manage" data-id="${esc(i.id)}"><span class="grow">${esc(i.name)}${i.archived ? ' · archived' : ''}
       <br><span class="muted">${i.cost === null ? 'Cost not set' : peso(i.cost) + ' per ' + esc(i.unit)}${i.minStock === null ? '' : ' · minimum ' + i.minStock + ' ' + esc(i.unit)}</span></span>
-      <span class="muted">${i.stock} ${esc(i.unit)}</span></button>`).join('') || '<span class="muted">No ingredients yet.</span>'}</div>
-    <h3>Recipes</h3><p class="muted">What one serving of a product uses. Products without a recipe work as before. Ingredients are not taken out of stock yet.</p>
+      <span>${stockText(i)}<br>${statusText(i)}</span></button>`).join('') || '<span class="muted">No ingredients yet.</span>'}</div>
+    <h3>Recipes</h3><p class="muted">What one serving of a product uses. Products without a recipe work as before. When a product with a recipe is sold, its ingredients are taken out of stock.</p>
     <div class="panel">${products.map(p => `<button class="line" data-act="recipe" data-id="${esc(p.id)}"><span class="grow">${esc(p.name)}</span>
-      <span class="muted">${recipeOf.has(p.id) ? recipeOf.get(p.id).lines.length + ' ingredient(s)' : 'No recipe'}</span></button>`).join('')}</div>`;
+      <span class="muted">${recipeOf.has(p.id) ? recipeOf.get(p.id).lines.length + ' ingredient(s) · ' + costText(recipeOf.get(p.id)) : 'No recipe'}</span></button>`).join('')}</div>`;
 
   /* Blank means "not set"; anything else must be a number */
   const optionalNumber = (text, label) => {
@@ -137,11 +151,11 @@ Views.ingredients = async function (root) {
     if (!Number.isFinite(Number(text))) throw new Error(`Check ${label}.`);
     return Number(text);
   };
-  const form = ingredient => modal(ingredient ? 'Edit ingredient' : 'Add ingredient',
+  const ingredientForm = ingredient => modal(ingredient ? 'Edit ingredient' : 'Add ingredient',
     field('Name', 'name', ingredient?.name || '', 'maxlength="60" list="ingredient-names"') +
     `<datalist id="ingredient-names">${Ingredients.SUGGESTED.map(n => `<option value="${esc(n)}">`).join('')}</datalist>` +
     choices('Unit', 'unit', Ingredients.UNITS, ingredient?.unit || 'pc') +
-    (ingredient ? `<span class="muted">In stock: ${ingredient.stock} ${esc(ingredient.unit)}. Stock changes come in a later update.</span>`
+    (ingredient ? `<span class="muted">In stock: ${ingredient.stock} ${esc(ingredient.unit)}. Change stock with Stock in, Stock out or Adjust.</span>`
       : field('Starting stock', 'stock', '0', 'type="number" step="any" min="0" inputmode="decimal"')) +
     field('Minimum stock (optional)', 'minStock', ingredient?.minStock ?? '', 'type="number" step="any" min="0" inputmode="decimal"') +
     field('Cost per unit (₱, optional)', 'cost', ingredient && ingredient.cost !== null ? (ingredient.cost / 100).toFixed(2) : '', 'type="number" step="0.01" min="0" inputmode="decimal"') +
@@ -155,11 +169,52 @@ Views.ingredients = async function (root) {
       App.render();
     }});
 
+  /* Stock in, stock out or adjust. The unit can be any unit of the same kind, such as g for an ingredient kept in kg. */
+  const stockForm = (ingredient, type) => {
+    const titles = {in:'Stock in', out:'Stock out', adjust:'Adjust stock'};
+    modal(`${titles[type]}: ${ingredient.name}`,
+      `<span class="muted">In stock: ${stockText(ingredient)}</span>` +
+      field(type === 'adjust' ? 'Counted stock' : 'Quantity', 'qty', '', 'type="number" step="any" min="0" inputmode="decimal"') +
+      choices('Unit', 'unit', Units.compatibleWith(ingredient.unit), ingredient.unit) +
+      field(type === 'in' ? 'Note (optional)' : 'Reason', 'reason', '', 'maxlength="100"'),
+      {submit:titles[type], onSubmit: async f => {
+        const d = new FormData(f);
+        if (d.get('qty').trim() === '') throw new Error('Enter the quantity.');
+        await IngredientStock.move({ingredientId:ingredient.id, type, qty:Number(d.get('qty')), unit:d.get('unit'), reason:d.get('reason')});
+        toast('Stock saved.');
+        App.render();
+      }});
+  };
+
+  /* One ingredient: its stock, the three stock actions, and its recent history */
+  const manage = ingredient => {
+    const own = logs.filter(l => l.ingredientId === ingredient.id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
+    const form = modal(ingredient.name,
+      `<div class="row between"><span>${stockText(ingredient)}</span>${statusText(ingredient)}</div>
+      <span class="muted">${IngredientStock.free(ingredient)} ${esc(ingredient.unit)} free${ingredient.minStock === null ? '' : ' · minimum ' + ingredient.minStock}</span>
+      <div class="row"><button type="button" data-do="in">Stock in</button><button type="button" data-do="out">Stock out</button>
+      <button type="button" data-do="adjust">Adjust</button><button type="button" data-do="edit">Edit details</button></div>
+      <strong>History</strong><div class="panel">${own.map(l => `<div class="line"><span class="grow">${esc(IngredientStock.LABELS[l.type])}
+        <br><span class="muted">${esc(when(l.date))} · ${esc(l.user)}${l.number ? ' · ' + esc(l.number) : ''}${l.reason ? ' · ' + esc(l.reason) : ''}</span></span>
+        <span class="muted">${esc(l.qty)} ${esc(l.unit)}<br>${esc(l.before)} → ${esc(l.after)}</span></div>`).join('') || '<span class="muted">No records yet.</span>'}</div>`);
+    form.querySelectorAll('[data-do]').forEach(button => button.onclick = () => button.dataset.do === 'edit' ? ingredientForm(ingredient) : stockForm(ingredient, button.dataset.do));
+  };
+
   const recipeForm = product => {
     const current = recipeOf.get(product.id), inRecipe = new Map((current?.lines || []).map(l => [l.ingredientId, l.qty]));
     const usable = ingredients.filter(i => !i.archived || inRecipe.has(i.id));
     if (!usable.length) return toast('Add ingredients first.');
+    /* Cost of each ingredient in one serving, and a warning for ingredients without a cost */
+    const breakdown = () => {
+      if (!current) return '';
+      const c = Costing.recipe(current, byId);
+      return `<strong>Cost per serving: ${peso(c.total)}${c.complete ? '' : ' (incomplete)'}</strong>` +
+        c.lines.map(l => `<div class="line"><span class="grow">${esc(l.name)}</span><span class="muted">${l.qty} ${esc(l.unit)} · ${l.cost === null ? 'no cost' : peso(l.cost)}</span></div>`).join('') +
+        (c.missing.length ? `<span class="warn">No cost set for: ${c.missing.map(esc).join(', ')}. The total is missing these.</span>` : '') +
+        (c.invalid.length ? `<span class="bad">Cannot calculate: ${c.invalid.map(esc).join(', ')}.</span>` : '');
+    };
     modal(`Recipe: ${product.name}`,
+      breakdown() +
       usable.map(i => field(`${i.name} (${i.unit}) per serving`, 'q_' + i.id, inRecipe.get(i.id) ?? '', 'type="number" step="any" min="0" inputmode="decimal"')).join('') +
       '<span class="muted">Leave an ingredient blank if it is not used. Leave all blank to remove the recipe.</span>',
       {onSubmit: async f => {
@@ -175,8 +230,8 @@ Views.ingredients = async function (root) {
   };
 
   actions(root, {
-    add: () => form(null),
-    edit: ({id}) => form(byId.get(id)),
+    add: () => ingredientForm(null),
+    manage: ({id}) => manage(byId.get(id)),
     recipe: ({id}) => recipeForm(products.find(p => p.id === id))
   });
 };

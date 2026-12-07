@@ -319,7 +319,7 @@ async function main() {
   const openOld = async () => { DB.name = oldName; await DB.open(); };
   const countsOf = async () => Object.fromEntries(await Promise.all(Object.keys(v5Data).map(async n => [n, (await DB.all(n)).length])));
   await openOld();
-  same(DB.db.version, 6, 'a version 5 database upgrades to version 6');
+  same(DB.db.version, DB.VERSION, 'a version 5 database upgrades to the current version');
   check(DB.stores.every(n => DB.db.objectStoreNames.contains(n)), 'every store exists after the upgrade');
   same(await countsOf(), {users:1, products:1, sales:1, activity:1, counters:1, expenses:1}, 'no existing record is lost or added by the upgrade');
   const migrated = await DB.get('products', 'mp1');
@@ -384,10 +384,10 @@ async function main() {
   await fails(() => Recipes.save('rp2', [lineOf(rice.id, 1)]), 'cashier cannot save recipes');
   await fails(() => Recipes.remove('rp1'), 'cashier cannot remove recipes');
   App.user = admin;
-  const stockBeforeSale = (await DB.all('ingredients')).map(i => [i.id, i.stock]).sort().join();
+
   const recipeSale = await save({items:[{productId:'rp1', name:'Item rp1', qty:2, price:1000}], total:2000});
-  same([(await prod('rp1')).stock, (await DB.all('ingredients')).map(i => [i.id, i.stock]).sort().join() === stockBeforeSale], [18, true],
-    'selling a product with a recipe still takes product stock and does not touch ingredient stock yet');
+  same([(await prod('rp1')).stock, (await DB.get('ingredients', rice.id)).stock], [18, 4.6],
+    'selling a product with a recipe takes product stock and its ingredients (2 x 0.2 kg rice)');
   const plain = await save({items:[{productId:'rp2', name:'Item rp2', qty:1, price:1000}], total:1000});
   same((await prod('rp2')).stock, 19, 'a product without a recipe sells exactly as before');
   await Recipes.remove('rp1');
@@ -406,7 +406,8 @@ async function main() {
   const goodBackup = Backup.parse(JSON.stringify(snapshot));
   same([goodBackup.data.ingredients.length, goodBackup.data.recipes.length], [4, 1], 'backup with ingredients and recipes passes validation');
   same(goodBackup.data.products.find(p => p.id === 'q02').reserved, 10, 'held stock is kept in the backup');
-  const older = JSON.parse(JSON.stringify(snapshot)); older.version = 4; delete older.ingredients; delete older.recipes;
+  const older = JSON.parse(JSON.stringify(snapshot)); older.version = 4; ['ingredients','recipes','ingredientLogs'].forEach(n => delete older[n]);
+  older.sales.forEach(x => { delete x.ingredientUse; delete x.ingredientState; });
   same([Backup.parse(JSON.stringify(older)).data.ingredients.length, Backup.parse(JSON.stringify(older)).data.recipes.length], [0, 0], 'version 4 backups (before ingredients) still restore');
   const tamper = (label, change) => { const copy = JSON.parse(JSON.stringify(snapshot)); change(copy); return fails(() => Backup.parse(JSON.stringify(copy)), `backup refused: ${label}`); };
   await tamper('recipe uses an unknown ingredient', b => { b.recipes[0].lines[0].ingredientId = 'ghost'; });
@@ -438,6 +439,301 @@ async function main() {
   same([(await prod('q02')).reserved, (await DB.all('sales')).filter(x => x.status === 'pending' && x.reserved).length > 0], [10, true], 'restore keeps held stock and pending holds');
   const afterRestore = await Recipes.save('rp2', [lineOf(rice.id, 0.3)]);
   check(afterRestore.lines[0].qty === 0.3, 'recipes can be edited after a restore');
+
+  /* ===== Phase 4B: ingredient stock, costing, alerts and automatic deduction ===== */
+  const ing = id => DB.get('ingredients', id);
+  const logsOf = async id => (await DB.all('ingredientLogs')).filter(l => l.ingredientId === id);
+  const move = (i, type, qty, unit, reason = 'test') => IngredientStock.move({ingredientId:i.id, type, qty, unit:unit || i.unit, reason});
+  const setStock = (i, n) => move(i, 'adjust', n);
+  const sell = (items, over = {}) => save({items:items.map(([id, n]) => ({productId:id, name:'Item ' + id, qty:n, price:1000})), total:items.reduce((t, [, n]) => t + n * 1000, 0), ...over});
+  const pend = items => sell(items, {status:'pending', paidAt:null, method:'GCash', received:null, change:null});
+  const snap = async () => JSON.stringify(await Promise.all(['products','ingredients','ingredientLogs','sales','counters','activity'].map(async n =>
+    (await DB.all(n)).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))))));
+  App.user = admin;
+  const flour = await Ingredients.save({name:'Flour', unit:'kg', stock:10, minStock:2, cost:5000});
+  const sugar = await Ingredients.save({name:'Sugar', unit:'g', stock:500, minStock:100, cost:10});
+  const milk = await Ingredients.save({name:'Milk', unit:'L', stock:3, minStock:1, cost:8000});
+  const pepper = await Ingredients.save({name:'Pepper', unit:'pc', stock:0, minStock:null, cost:null});
+
+  /* Units */
+  same([Units.convert(250, 'g', 'kg'), Units.convert(1.5, 'kg', 'g'), Units.convert(500, 'mL', 'L'), Units.convert(2, 'L', 'mL'), Units.convert(0.3, 'kg', 'g')],
+    [0.25, 1500, 0.5, 2000, 300], 'kg/g and L/mL convert both ways');
+  await fails(async () => Units.convert(1, 'kg', 'L'), 'weight cannot be converted to volume');
+  await fails(async () => Units.convert(1, 'pc', 'g'), 'pieces cannot be converted to weight');
+  await fails(async () => Units.convert(1, 'lb', 'kg'), 'unknown unit is refused');
+  await fails(async () => Units.convert(0.5, 'g', 'kg'), 'a result with more than 3 decimals is refused, not rounded');
+  same([Units.compatibleWith('kg'), Units.compatibleWith('mL'), Units.compatibleWith('pc')], [['kg','g'], ['L','mL'], ['pc']], 'units that can be entered for an ingredient');
+
+  /* Stock in, stock out and adjustments */
+  same((await logsOf(flour.id)).map(l => [l.type, l.qty, l.after]), [['initial', 10, 10]], 'starting stock is the first stock record');
+  same((await move(flour, 'in', 2, 'kg', 'delivery')).stock, 12, 'stock in adds to the stock');
+  same((await move(flour, 'in', 500, 'g')).stock, 12.5, 'stock in can be entered in grams for a kg ingredient');
+  same((await move(flour, 'out', 2.5, 'kg', 'spilled')).stock, 10, 'stock out takes from the stock');
+  const sampleLog = (await logsOf(flour.id)).find(l => l.type === 'out');
+  same([sampleLog.qty, sampleLog.before, sampleLog.after, sampleLog.reason, sampleLog.user, sampleLog.unit, typeof sampleLog.date], [2.5, 12.5, 10, 'spilled', 'Admin', 'kg', 'string'],
+    'a stock record keeps quantity, unit, before, after, reason, user and date');
+  const adjusted = await setStock(flour, 8);
+  const adjustLog = (await logsOf(flour.id)).find(l => l.type === 'adjust');
+  same([adjusted.stock, adjustLog.qty, adjustLog.before, adjustLog.after], [8, 2, 10, 8], 'adjust sets the counted stock and records the difference');
+  const countBefore = (await logsOf(flour.id)).length;
+  await setStock(flour, 8);
+  same((await logsOf(flour.id)).length, countBefore, 'adjusting to the same number records nothing');
+  const flourLogs = await logsOf(flour.id);
+  check(flourLogs.length === 5 && flourLogs.every(l => IngredientStock.logProblem(l) === ''), 'stock history has every movement and each record adds up');
+  check((await DB.all('activity')).filter(a => a.action === 'Ingredient stock').length >= 4, 'stock changes are written to the activity log');
+  const beforeBad = await snap();
+  await fails(() => move(flour, 'out', 50, 'kg', 'too much'), 'stock out cannot make stock negative');
+  await fails(() => move(flour, 'out', 8000.001, 'g', 'too much'), 'stock out in another unit cannot make stock negative either');
+  await fails(() => move(flour, 'out', 1, 'kg', ''), 'stock out needs a reason');
+  await fails(() => move(flour, 'adjust', 3, 'kg', ''), 'an adjustment needs a reason');
+  await fails(() => move(flour, 'out', 0, 'kg'), 'quantity must be more than zero');
+  await fails(() => move(flour, 'in', -1, 'kg'), 'a negative quantity is refused');
+  await fails(() => move(flour, 'adjust', -1, 'kg'), 'a negative count is refused');
+  await fails(() => move(flour, 'in', NaN, 'kg'), 'a quantity that is not a number is refused');
+  await fails(() => IngredientStock.move({ingredientId:flour.id, type:'in', qty:'5', unit:'kg'}), 'a quantity given as text is refused');
+  await fails(() => move(flour, 'in', 1, 'L'), 'stock in with an incompatible unit is refused');
+  await fails(() => move(flour, 'in', 0.5, 'g'), 'stock in that is too precise for the unit is refused');
+  await fails(() => move(flour, 'in', 2e6, 'kg'), 'an impossible quantity is refused');
+  await fails(() => move({id:'nope', unit:'kg'}, 'in', 1), 'stock in for a missing ingredient is refused');
+  await fails(() => IngredientStock.move({ingredientId:flour.id, type:'steal', qty:1, unit:'kg', reason:'x'}), 'an unknown movement type is refused');
+  check(await snap() === beforeBad, 'refused movements change no stock, history or activity');
+  App.user = cashier;
+  await fails(() => move(flour, 'in', 1, 'kg'), 'cashier cannot stock in');
+  await fails(() => move(flour, 'out', 1, 'kg'), 'cashier cannot stock out');
+  await fails(() => setStock(flour, 1), 'cashier cannot adjust stock');
+  App.user = admin;
+  check(await snap() === beforeBad, 'cashier attempts changed nothing');
+
+  /* Costing */
+  same([Costing.line(flour, 250, 'g'), Costing.line(flour, 0.5, 'kg'), Costing.line(sugar, 2, 'kg'), Costing.line(milk, 250, 'mL')], [1250, 2500, 20000, 2000],
+    'ingredient cost is worked out across kg/g and L/mL');
+  same(Costing.line(pepper, 3, 'pc'), null, 'an ingredient without a cost gives no cost, not zero');
+  await fails(async () => Costing.line(flour, 1, 'L'), 'costing with an incompatible unit is refused');
+  same([Costing.per(flour, 'g'), Costing.per(sugar, 'kg'), Costing.per(pepper, 'pc')], [5, 10000, null], 'cost per another unit');
+  await put('dp1', 50); await put('dp2', 50); await put('dp3', 50); await put('dp5', 50);
+  await Recipes.save('dp1', [lineOf(flour.id, 0.25), lineOf(sugar.id, 50)]);
+  await Recipes.save('dp2', [lineOf(flour.id, 0.1)]);
+  await Recipes.save('dp5', [lineOf(flour.id, 0.1), lineOf(pepper.id, 2)]);
+  const byId = new Map((await DB.all('ingredients')).map(i => [i.id, i]));
+  const cost1 = Costing.recipe(await DB.get('recipes', 'dp1'), byId);
+  same([cost1.total, cost1.lines.map(l => l.cost), cost1.complete, cost1.missing], [1750, [1250, 500], true, []], 'recipe cost per serving with a breakdown per ingredient');
+  const cost5 = Costing.recipe(await DB.get('recipes', 'dp5'), byId);
+  same([cost5.total, cost5.complete, cost5.missing], [500, false, ['Pepper']], 'a recipe with an ingredient without cost is reported as incomplete');
+  const wrongUnit = Costing.recipe({productId:'x', lines:[{ingredientId:flour.id, qty:1, unit:'L'}]}, byId);
+  const ghost = Costing.recipe({productId:'x', lines:[{ingredientId:'ghost', qty:1, unit:'kg'}]}, byId);
+  same([wrongUnit.complete, wrongUnit.invalid, ghost.complete], [false, ['Flour'], false], 'recipe costing refuses incompatible units and missing ingredients');
+
+  /* Low-stock and out-of-stock alerts */
+  await setStock(flour, 10);
+  same([IngredientStock.status(await ing(flour.id)), IngredientStock.status(await ing(pepper.id))], ['ok', 'out'], 'enough stock is sufficient and zero stock is out');
+  await setStock(flour, 2);
+  same(IngredientStock.status(await ing(flour.id)), 'low', 'stock at the minimum is low');
+  await move(flour, 'in', 1, 'kg');
+  same(IngredientStock.status(await ing(flour.id)), 'ok', 'a stock in clears the low alert');
+  await setStock(flour, 0);
+  same(IngredientStock.status(await ing(flour.id)), 'out', 'stock out to zero shows out of stock');
+  await setStock(flour, 10);
+  same(IngredientStock.alerts(await DB.all('ingredients')).map(i => i.name), ['Pepper'], 'only low or out ingredients are listed as alerts');
+  same(Object.values(IngredientStock.STATUS_LABELS), ['Sufficient', 'Low', 'Out of stock'], 'the three statuses have different names');
+
+  /* Automatic deduction */
+  await setStock(sugar, 500);
+  const stocks = async () => [(await ing(flour.id)).stock, (await ing(sugar.id)).stock];
+  const saleA = await sell([['dp1', 2], ['dp3', 1]]);
+  same(await stocks(), [9.5, 400], 'a paid sale takes ingredients for the quantity sold');
+  const savedA = await DB.get('sales', saleA.id);
+  same([savedA.ingredientState, savedA.ingredientUse.length, savedA.ingredientUse[0].perServing], ['used', 2, 0.25], 'the sale remembers what it used');
+  same((await prod('dp3')).stock, 49, 'the product without a recipe still sells normally');
+  const sugarSaleLog = (await logsOf(sugar.id)).find(l => l.type === 'sale');
+  same([sugarSaleLog.qty, sugarSaleLog.number, sugarSaleLog.saleId], [100, saleA.number, saleA.id], 'the ingredient record names the sale');
+  const stocksBefore = await stocks(), logCount = (await DB.all('ingredientLogs')).length;
+  await sell([['dp3', 3]]);
+  same([await stocks(), (await DB.all('ingredientLogs')).length], [stocksBefore, logCount], 'a product without a recipe never touches ingredients');
+  await DB.put('recipes', {productId:'dp3', lines:[{ingredientId:flour.id, qty:1, unit:'g'}], ingredientIds:[flour.id]});
+  await sell([['dp3', 1]]);
+  same(await stocks(), stocksBefore, 'a recipe that is not valid is not deducted');
+  await DB.remove('recipes', 'dp3');
+  const saleB = await sell([['dp1', 1], ['dp2', 2]]);
+  same([(await ing(flour.id)).stock, (await DB.get('sales', saleB.id)).ingredientUse.length], [9.05, 3], 'products sharing an ingredient are added up');
+  same((await DB.all('ingredientLogs')).filter(l => l.saleId === saleB.id && l.ingredientId === flour.id).length, 1, 'one record per ingredient for a sale');
+  /* Cancelling gives back exactly what was taken, even if the recipe was edited meanwhile */
+  await Recipes.save('dp1', [lineOf(flour.id, 1), lineOf(sugar.id, 50)]);
+  await setStock(flour, 9.5); await setStock(sugar, 400);
+  await Payments.cancel(saleA.id, 'customer left');
+  same(await stocks(), [10, 500], 'a cancelled paid sale returns the ingredients it took, not what the edited recipe says');
+  same([(await DB.get('sales', saleA.id)).ingredientState, (await logsOf(flour.id)).filter(l => l.type === 'cancel').length], ['returned', 1], 'the cancelled sale is marked as returned');
+  await fails(() => Payments.cancel(saleA.id, 'again'), 'a sale cannot be cancelled twice');
+  same(await stocks(), [10, 500], 'cancelling twice does not return ingredients twice');
+  await Recipes.save('dp1', [lineOf(flour.id, 0.25), lineOf(sugar.id, 50)]);
+
+  /* Not enough ingredients: the whole sale is refused and nothing changes */
+  await setStock(flour, 10);
+  const beforeShort = await snap();
+  await fails(() => sell([['dp1', 50]]), 'a sale needing more ingredients than free is refused');
+  await fails(() => sell([['dp1', 1], ['dp5', 1]]), 'one product short of an ingredient refuses the whole sale');
+  check(await snap() === beforeShort, 'a refused sale leaves ingredients, products, history, sales and numbers exactly as they were');
+  const usedNumbers = (await DB.all('sales')).filter(x => x.number && x.number.startsWith('JBH-' + dayKey().replaceAll('-', ''))).map(x => Number(x.number.slice(-3)));
+  const nextNumber = await sell([['dp3', 1]]);
+  same(Number(nextNumber.number.slice(-3)) - Math.max(...usedNumbers), 1, 'a refused sale does not use up a transaction number');
+
+  /* Pending QR payments */
+  await setStock(flour, 10); await setStock(sugar, 500); await put('dp1', 50);
+  const pendA = await pend([['dp1', 4]]);
+  const heldFlour = await ing(flour.id);
+  same([heldFlour.stock, heldFlour.reserved, IngredientStock.free(heldFlour), (await DB.get('sales', pendA.id)).ingredientState], [10, 1, 9, 'held'], 'a pending payment holds ingredients without changing the shelf count');
+  same((await logsOf(flour.id)).filter(l => l.type === 'reserve').length, 1, 'the hold is recorded');
+  await fails(() => pend([['dp1', 40]]), 'a pending payment cannot hold more than is free');
+  same((await ing(flour.id)).reserved, 1, 'a refused hold changes nothing');
+  await fails(() => sell([['dp1', 40]]), 'a paid sale cannot use ingredients that are held');
+  await fails(() => move(flour, 'out', 9.5, 'kg'), 'stock out cannot use held ingredients');
+  await fails(() => setStock(flour, 0.5), 'stock cannot be adjusted below the held amount');
+  same(IngredientStock.status({...heldFlour, stock:1, reserved:1}), 'out', 'held ingredients count as not free for the alerts');
+  await Payments.confirm(pendA.id);
+  same([(await ing(flour.id)).stock, (await ing(flour.id)).reserved, (await DB.get('sales', pendA.id)).ingredientState], [9, 0, 'used'], 'confirming turns the hold into a deduction');
+  await fails(() => Payments.confirm(pendA.id), 'a sale cannot be confirmed twice');
+  same((await ing(flour.id)).stock, 9, 'confirming twice does not take ingredients twice');
+  same((await logsOf(flour.id)).filter(l => l.type === 'sale' && l.saleId === pendA.id).length, 1, 'only one deduction is recorded for the sale');
+  const pendB = await pend([['dp1', 4]]);
+  await Payments.cancel(pendB.id, 'never paid');
+  same([(await ing(flour.id)).stock, (await ing(flour.id)).reserved, (await DB.get('sales', pendB.id)).ingredientState], [9, 0, 'released'], 'cancelling a pending payment releases the hold');
+  await fails(() => Payments.cancel(pendB.id, 'again'), 'a pending payment cannot be cancelled twice');
+  await fails(() => Payments.confirm(pendB.id), 'a cancelled pending payment cannot be confirmed');
+  same([(await ing(flour.id)).stock, (await ing(flour.id)).reserved], [9, 0], 'nothing is released or deducted twice');
+  /* A pending sale from before ingredients were tracked has no saved use and is left alone */
+  await DB.put('products', {id:'dp1', name:'Item dp1', category:'', price:1000, stock:50, reserved:2, minStock:null, available:true, archived:false});
+  const preTrackSale = {...makeSale({status:'pending', paidAt:null, method:'GCash', items:[{productId:'dp1', name:'Item dp1', qty:2, price:1000}], total:2000}), number:'JBH-20990101-001', reserved:true};
+  await DB.put('sales', preTrackSale);
+  await Payments.confirm(preTrackSale.id);
+  same([(await ing(flour.id)).stock, (await prod('dp1')).stock, (await DB.get('sales', preTrackSale.id)).ingredientState], [9, 48, undefined], 'an old pending sale is confirmed without touching ingredients');
+
+  /* Refunds */
+  await setStock(flour, 10); await setStock(sugar, 500); await put('dp1', 50);
+  const rf = await sell([['dp1', 4]]);
+  same(await stocks(), [9, 300], 'sale for the refund tests');
+  const give = (n, restock) => Refunds.create(rf.id, {amount:n * 1000, reason:'test', method:'Cash', items:[{productId:'dp1', qty:n}], restock});
+  const r1 = await give(1, true);
+  same([await stocks(), r1.ingredientsReturned.map(x => x.qty)], [[9.25, 350], [0.25, 50]], 'a refund with the items put back returns their ingredients');
+  same((await logsOf(flour.id)).filter(l => l.type === 'refund').length, 1, 'the refund is recorded in the stock history');
+  const r2 = await give(1, false);
+  same([await stocks(), r2.ingredientsReturned], [[9.25, 350], undefined], 'a refund without "put back" returns no ingredients');
+  await give(2, true);
+  same(await stocks(), [9.75, 450], 'a later refund returns only its own ingredients');
+  const beforeOver = await snap();
+  await fails(() => give(1, true), 'refunding more than was sold is refused');
+  check(await snap() === beforeOver, 'a refused refund returns nothing');
+  await fails(() => Payments.cancel(rf.id, 'late'), 'a refunded sale cannot be cancelled, so ingredients cannot come back twice');
+  same(await stocks(), [9.75, 450], 'ingredients are never returned twice for one sale');
+  const legacyRefund = await Refunds.create(preTrackSale.id, {amount:1000, reason:'test', method:'Cash', items:[{productId:'dp1', qty:1}], restock:true});
+  same([await stocks(), legacyRefund.ingredientsReturned], [[9.75, 450], undefined], 'refunding an old sale returns no ingredients');
+
+  /* Concurrent sales cannot use the same ingredients */
+  await setStock(flour, 1); await setStock(sugar, 500); await put('dp1', 50);
+  const results = await Promise.allSettled(Array.from({length:6}, () => sell([['dp1', 1]])));
+  const won = results.filter(r => r.status === 'fulfilled').length;
+  same([won, (await ing(flour.id)).stock, (await ing(sugar.id)).stock, (await prod('dp1')).stock], [4, 0, 300, 46], 'six sales at once share 1 kg of flour: only four can be made');
+  check(results.filter(r => r.status === 'rejected').every(r => /Not enough Flour/.test(r.reason.message)), 'the others are refused because of the missing ingredient');
+  const mixed = await Promise.allSettled([sell([['dp1', 1]]), pend([['dp1', 1]]), sell([['dp3', 1]])]);
+  same(mixed.map(r => r.status), ['rejected', 'rejected', 'fulfilled'], 'sales needing an empty ingredient fail while others still go through');
+  same(IngredientStock.free(await ing(flour.id)), 0, 'ingredients never go below zero');
+
+  /* Stock history stays consistent after everything above */
+  const everyLog = await DB.all('ingredientLogs');
+  check(everyLog.every(l => IngredientStock.logProblem(l) === ''), 'every stock record adds up');
+  for (const i of await DB.all('ingredients')) {
+    const own = everyLog.filter(l => l.ingredientId === i.id && l.type !== 'reserve' && l.type !== 'release');
+    const delta = own.reduce((t, l) => Units.round3(t + (l.after - l.before)), 0);
+    check(Units.round3(delta) === i.stock || !own.length, `history of ${i.name} adds up to its stock (${delta} vs ${i.stock})`);
+  }
+
+  /* Cart check used by the POS screen */
+  await setStock(flour, 0.3);
+  const recipeMap = new Map((await DB.all('recipes')).map(r => [r.productId, r])), ingMap = new Map((await DB.all('ingredients')).map(i => [i.id, i]));
+  same([...IngredientStock.shortages([{productId:'dp1', qty:1}, {productId:'dp2', qty:1}], recipeMap, ingMap).keys()].sort(), ['dp1', 'dp2'], 'the cart check flags every product that needs an ingredient that is short');
+  same(IngredientStock.shortages([{productId:'dp3', qty:5}], recipeMap, ingMap).size, 0, 'the cart check ignores products without a recipe');
+  await setStock(flour, 10);
+
+  /* Screens */
+  const box = document.createElement('div');
+  await Views.ingredients(box);
+  check(box.textContent.includes('Flour') && box.textContent.includes('Alerts') && box.textContent.includes('per serving'), 'the Ingredients screen shows stock, alerts and recipe costs');
+  const posBox = document.createElement('div');
+  await Views.pos(posBox);
+  check(posBox.querySelector('[data-grid]') !== null, 'the POS screen still opens');
+
+  /* Backup and restore with stock history */
+  const full = await Backup.create();
+  same([full.version, full.ingredientLogs.length > 0, full.sales.some(x => x.ingredientUse)], [Backup.VERSION, true, true], 'backup includes stock history and what sales used');
+  const parsedFull = Backup.parse(JSON.stringify(full)).data;
+  same([parsedFull.ingredientLogs.length, parsedFull.sales.filter(x => x.ingredientUse).length], [full.ingredientLogs.length, full.sales.filter(x => x.ingredientUse).length], 'a backup with stock history passes validation');
+  const v5 = JSON.parse(JSON.stringify(full)); v5.version = 5; delete v5.ingredientLogs;
+  v5.sales.forEach(x => { delete x.ingredientUse; delete x.ingredientState; }); v5.refunds.forEach(x => delete x.ingredientsReturned);
+  same(Backup.parse(JSON.stringify(v5)).data.ingredientLogs.length, 0, 'version 5 backups (before stock history) still restore');
+  const badBackup = (label, change) => { const copy = JSON.parse(JSON.stringify(full)); change(copy); return fails(() => Backup.parse(JSON.stringify(copy)), `backup refused: ${label}`); };
+  await badBackup('stock record with an unknown type', b => { b.ingredientLogs[0].type = 'teleport'; });
+  await badBackup('stock record that does not add up', b => { b.ingredientLogs[0].after += 1; });
+  await badBackup('stock record with a negative amount', b => { b.ingredientLogs[0].qty = -1; });
+  await badBackup('stock record without a date', b => { delete b.ingredientLogs[0].date; });
+  await badBackup('stock record for a missing ingredient', b => { b.ingredientLogs[0].ingredientId = 'ghost'; });
+  await badBackup('stock record with an unknown unit', b => { b.ingredientLogs[0].unit = 'lb'; });
+  await badBackup('two stock records with one id', b => { b.ingredientLogs.push({...b.ingredientLogs[0]}); });
+  await badBackup('stock records that are not a list', b => { b.ingredientLogs = {}; });
+  await badBackup('held stock above the stock', b => { b.ingredients[0].reserved = b.ingredients[0].stock + 1; });
+  await badBackup('sale with ingredient use but no state', b => { delete b.sales.find(x => x.ingredientUse).ingredientState; });
+  await badBackup('sale with an unknown ingredient state', b => { b.sales.find(x => x.ingredientUse).ingredientState = 'maybe'; });
+  await badBackup('sale that used an ingredient that is missing', b => { b.sales.find(x => x.ingredientUse).ingredientUse[0].ingredientId = 'ghost'; });
+  await badBackup('sale with a negative ingredient amount', b => { b.sales.find(x => x.ingredientUse).ingredientUse[0].qty = -1; });
+  await badBackup('refund that returned an ingredient that is missing', b => { b.refunds.find(x => x.ingredientsReturned).ingredientsReturned[0].ingredientId = 'ghost'; });
+  const safe = await snap();
+  const broken4b = Backup.parse(JSON.stringify(full)).data;
+  broken4b.ingredients = [broken4b.ingredients[0], {...broken4b.ingredients[0], id:'ing-dup'}];
+  await fails(() => Backup.restore(broken4b), 'a restore the database rejects fails as a whole');
+  check(await snap() === safe, 'a failed restore leaves ingredients, stock history and sales untouched');
+  /* A good restore brings back the backed-up stock and history, and deduction keeps working */
+  const savedFlour = (await ing(flour.id)).stock, savedLogs = (await DB.all('ingredientLogs')).length;
+  await setStock(flour, 3);
+  await sell([['dp2', 1]]);
+  await Backup.restore(Backup.parse(JSON.stringify(full)).data);
+  same([(await ing(flour.id)).stock, (await DB.all('ingredientLogs')).length], [savedFlour, savedLogs], 'restore returns ingredient stock and history to the backed-up state');
+  const afterBackup = await sell([['dp2', 1]]);
+  same([(await ing(flour.id)).stock, (await DB.get('sales', afterBackup.id)).ingredientState], [Units.round3(savedFlour - 0.1), 'used'], 'sales still deduct ingredients after a restore');
+
+  /* Database migration from version 6: ingredients that already have stock get one opening record */
+  const v6Name = 'jbh-test-v6-' + Date.now();
+  const v6Stores = [...v5Stores, ['ingredients','id'], ['recipes','productId']];
+  await new Promise((resolve, reject) => {
+    const open = indexedDB.open(v6Name, 6);
+    open.onupgradeneeded = () => {
+      v6Stores.forEach(([name, key]) => open.result.createObjectStore(name, {keyPath:key}));
+      open.transaction.objectStore('sales').createIndex('number', 'number', {unique:true});
+      open.transaction.objectStore('ingredients').createIndex('nameKey', 'nameKey', {unique:true});
+      open.transaction.objectStore('recipes').createIndex('ingredientIds', 'ingredientIds', {multiEntry:true});
+    };
+    open.onsuccess = () => {
+      const t = open.result.transaction(['users','ingredients','recipes','products'], 'readwrite');
+      t.objectStore('users').put({id:'mu1', name:'Mig Admin', role:'admin', salt:'s', hash:'h', active:true});
+      t.objectStore('products').put({id:'mp1', name:'Mig Item', category:'', price:1000, stock:10, minStock:null, available:true, archived:false});
+      t.objectStore('ingredients').put({id:'mi1', name:'Old Rice', nameKey:'old rice', unit:'kg', stock:5, minStock:1, cost:6000, archived:false, updatedAt:'2030-01-01T00:00:00.000Z'});
+      t.objectStore('ingredients').put({id:'mi2', name:'Old Salt', nameKey:'old salt', unit:'g', stock:0, minStock:null, cost:null, archived:false, updatedAt:'2030-01-01T00:00:00.000Z'});
+      t.objectStore('recipes').put({productId:'mp1', lines:[{ingredientId:'mi1', qty:0.2, unit:'kg'}], ingredientIds:['mi1'], updatedAt:'2030-01-01T00:00:00.000Z', updatedBy:'Mig Admin'});
+      t.oncomplete = () => { open.result.close(); resolve(); };
+      t.onerror = () => reject(t.error);
+    };
+    open.onerror = () => reject(open.error);
+  });
+  const keepDb = DB.db, keepName = DB.name;
+  DB.name = v6Name; await DB.open();
+  const migratedLogs = await DB.all('ingredientLogs');
+  same([DB.db.version, migratedLogs.length, migratedLogs[0] && [migratedLogs[0].ingredientId, migratedLogs[0].type, migratedLogs[0].qty, migratedLogs[0].before, migratedLogs[0].after]],
+    [DB.VERSION, 1, ['mi1', 'initial', 5, 0, 5]], 'a version 6 database upgrades and gets an opening record only for ingredients that have stock');
+  check(migratedLogs.every(l => IngredientStock.logProblem(l) === ''), 'the opening record is valid');
+  const migratedRice = await DB.get('ingredients', 'mi1');
+  same([migratedRice.stock, migratedRice.cost, (await DB.all('recipes')).length, (await DB.all('products')).length, (await DB.all('users')).length], [5, 6000, 1, 1, 1], 'ingredients, recipes, products and users are untouched by the upgrade');
+  DB.db.close();
+  await DB.open();
+  same((await DB.all('ingredientLogs')).length, 1, 'opening the upgraded database again adds nothing');
+  DB.db.close();
+  DB.db = keepDb; DB.name = keepName;
+  indexedDB.deleteDatabase(v6Name);
 }
 
 main().catch(e => { failed++; lines.push('FAIL crashed: ' + (e.stack || e)); }).finally(() => {

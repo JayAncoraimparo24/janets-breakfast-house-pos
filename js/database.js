@@ -13,8 +13,8 @@ const upgradeSaleV1 = s => ({id:s.id, date:s.date, paidAt:s.date, status:'paid',
   items:s.items.map(i => ({productId:i.productId || '', name:i.name, qty:i.qty, price:Math.round(i.price * 100)}))});
 
 const DB = {
-  stores: ['users','products','images','qrCodes','sales','logs','expenses','days','proofs','activity','refunds','counters','closings','ingredients','recipes'],
-  VERSION: 6,
+  stores: ['users','products','images','qrCodes','sales','logs','expenses','days','proofs','activity','refunds','counters','closings','ingredients','recipes','ingredientLogs'],
+  VERSION: 7,
   name: 'janets-pos', /* tests open a separate database */
   db: null,
 
@@ -34,6 +34,20 @@ const DB = {
         const ingredients = tx.objectStore('ingredients'), recipes = tx.objectStore('recipes');
         if (!ingredients.indexNames.contains('nameKey')) ingredients.createIndex('nameKey', 'nameKey', {unique:true});
         if (!recipes.indexNames.contains('ingredientIds')) recipes.createIndex('ingredientIds', 'ingredientIds', {multiEntry:true});
+        /* Ingredients that already had stock before stock history existed get one opening record, so every number has a starting point.
+           Nothing existing is changed; records are only added. */
+        if (event.oldVersion > 0 && event.oldVersion < 7) {
+          const logs = tx.objectStore('ingredientLogs');
+          ingredients.openCursor().onsuccess = e => {
+            const cursor = e.target.result;
+            if (!cursor) return;
+            const i = cursor.value;
+            if (i.stock > 0) logs.add({id:newId('ilog'), date:i.updatedAt || new Date().toISOString(), ingredientId:i.id, name:i.name, unit:i.unit,
+              type:'initial', qty:i.stock, before:0, after:i.stock, enteredQty:i.stock, enteredUnit:i.unit, reason:'Opening balance (stock before history was kept)',
+              saleId:'', number:'', userId:'', user:'System'});
+            cursor.continue();
+          };
+        }
         if (event.oldVersion === 0) {
           PRODUCT_NAMES.forEach((name, i) => tx.objectStore('products').add({id:'p' + String(i + 1).padStart(2, '0'),
             name, category:'', price:null, stock:null, minStock:null, available:true, archived:false}));

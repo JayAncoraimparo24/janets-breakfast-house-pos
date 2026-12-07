@@ -7,14 +7,20 @@ const Payments = {
      holds its stock until it is confirmed or cancelled. All in one transaction, so a failure leaves no number
      used and no stock taken or held. */
   async record(sale, proof) {
-    await DB.tx(['sales','products','logs','proofs','counters','activity'], async s => {
+    await DB.tx(['sales','products','logs','proofs','counters','activity','ingredients','ingredientLogs','recipes'], async s => {
       sale.number = await Orders.nextNumber(s, sale.date);
       sale.orderStatus = 'pending';
       sale.statusHistory = [{status:'pending', at:sale.date, by:sale.cashier}];
-      if (sale.status === 'paid') await Inventory.move(s, sale.items, -1, 'sale', sale.number);
-      else {
+      /* What the recipes use is saved on the sale, and the ingredients are taken or held in this same transaction */
+      const use = await IngredientStock.plan(s, sale.items);
+      if (use.length) sale.ingredientUse = use;
+      if (sale.status === 'paid') {
+        await Inventory.move(s, sale.items, -1, 'sale', sale.number);
+        if (use.length) { await IngredientStock.deduct(s, use, sale.number, sale.id); sale.ingredientState = 'used'; }
+      } else {
         await Inventory.reserve(s, sale.items, sale.number);
         sale.reserved = true;
+        if (use.length) { await IngredientStock.hold(s, use, sale.number, sale.id); sale.ingredientState = 'held'; }
       }
       s('sales').add(sale);
       if (proof) s('proofs').put({saleId:sale.id, blob:proof});
@@ -23,7 +29,7 @@ const Payments = {
   },
 
   async confirm(id) {
-    return DB.tx(['sales','products','logs','activity'], async s => {
+    return DB.tx(['sales','products','logs','activity','ingredients','ingredientLogs'], async s => {
       const sale = await DB.req(s('sales').get(id));
       if (!sale || sale.status !== 'pending') throw new Error('This sale is not pending.');
       if (Orders.statusOf(sale) === 'cancelled') throw new Error('This order was cancelled.');
@@ -31,6 +37,8 @@ const Payments = {
          Pending sales saved before holds existed take their stock now, as they always did. */
       if (sale.reserved) await Inventory.settle(s, sale.items, 'sold', Orders.numberOf(sale));
       else await Inventory.move(s, sale.items, -1, 'sale', Orders.numberOf(sale));
+      /* Held ingredients become used, once. Old pending sales have no saved ingredient use and are left alone. */
+      if (sale.ingredientState === 'held') { await IngredientStock.settle(s, sale.ingredientUse, 'sold', Orders.numberOf(sale), sale.id); sale.ingredientState = 'used'; }
       Object.assign(sale, {status:'paid', reserved:false, paidAt:new Date().toISOString(), confirmedBy:App.user.name});
       s('sales').put(sale);
       Activity.add(s, 'Payment confirmed', `${Orders.numberOf(sale)} ${peso(sale.total)} via ${sale.method}`);
@@ -43,13 +51,16 @@ const Payments = {
     Auth.requireAdmin();
     reason = (reason || '').trim();
     if (!reason) throw new Error('Write the reason for cancelling.');
-    await DB.tx(['sales','products','logs','activity','refunds'], async s => {
+    await DB.tx(['sales','products','logs','activity','refunds','ingredients','ingredientLogs'], async s => {
       const sale = await DB.req(s('sales').get(id));
       if (!sale || sale.status === 'cancelled') throw new Error('This sale cannot be cancelled.');
       if ((await DB.req(s('refunds').getAll())).some(r => r.saleId === id)) throw new Error('This sale already has a refund, so it cannot be cancelled.');
       if (!Orders.canMove(Orders.statusOf(sale), 'cancelled')) throw new Error('A completed order cannot be cancelled. Use Refund instead.');
       if (sale.status === 'paid') await Inventory.move(s, sale.items, 1, 'cancel', Orders.numberOf(sale));
       if (sale.reserved) { await Inventory.settle(s, sale.items, 'released', Orders.numberOf(sale)); sale.reserved = false; }
+      /* Ingredients go back exactly as they were taken or held, and only once */
+      if (sale.ingredientState === 'used') { await IngredientStock.restore(s, sale.ingredientUse, 'cancel', Orders.numberOf(sale), sale.id); sale.ingredientState = 'returned'; }
+      else if (sale.ingredientState === 'held') { await IngredientStock.settle(s, sale.ingredientUse, 'released', Orders.numberOf(sale), sale.id); sale.ingredientState = 'released'; }
       Activity.add(s, 'Sale cancelled', `${Orders.numberOf(sale)} ${peso(sale.total)} (was ${sale.status}): ${reason}`);
       Object.assign(sale, {status:'cancelled', orderStatus:'cancelled', cancelledAt:new Date().toISOString(), cancelledBy:App.user.name, cancelReason:reason});
       sale.statusHistory = [...(sale.statusHistory || []), {status:'cancelled', at:sale.cancelledAt, by:App.user.name}];

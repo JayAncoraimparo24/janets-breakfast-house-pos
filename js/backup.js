@@ -1,6 +1,6 @@
 'use strict';
 const Backup = {
-  VERSION: 5, /* 3 added the activity log, 4 refunds, transaction numbers and cash closings, 5 ingredients and recipes; older files still restore */
+  VERSION: 6, /* 3 added the activity log, 4 refunds, transaction numbers and cash closings, 5 ingredients and recipes, 6 ingredient stock history; older files still restore */
   OLDEST_VERSION: 2,
   toDataURL: blob => new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -76,22 +76,29 @@ const Backup = {
       qrCodes: q => Payments.QR.includes(q.method) && str(q.data),
       sales: s => id(s.id) && str(s.date) && ['paid','pending','cancelled'].includes(s.status) && Payments.METHODS.includes(s.method)
         && str(s.orderType) && str(s.cashier) && num(s.total) && optional(s.received) && optional(s.change) && items(s.items)
-        && (s.status !== 'paid' || str(s.paidAt)),
+        && (s.status !== 'paid' || str(s.paidAt))
+        /* Ingredients taken by the sale: the saved use and its state go together */
+        && (s.ingredientUse === undefined) === (s.ingredientState === undefined)
+        && (s.ingredientState === undefined || ['held','used','released','returned'].includes(s.ingredientState))
+        && (s.ingredientUse === undefined || (Array.isArray(s.ingredientUse) && s.ingredientUse.length > 0 && s.ingredientUse.every(u => u && id(u.productId) && id(u.ingredientId)
+          && str(u.name) && Units.INFO[u.unit] && Ingredients.isAmount(u.qty) && Ingredients.isAmount(u.perServing)))),
       logs: l => id(l.id) && str(l.date) && str(l.name) && str(l.type) && str(l.user) && optional(l.before) && optional(l.after) && optional(l.qty),
       expenses: e => id(e.id) && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && str(e.category) && num(e.amount) && str(e.user),
       days: x => id(x.date) && str(x.open) && str(x.close),
       proofs: p => id(p.saleId) && str(p.data),
       activity: a => id(a.id) && str(a.date) && str(a.action) && str(a.detail) && str(a.user),
       refunds: r => id(r.id) && id(r.saleId) && str(r.number) && num(r.amount) && r.amount > 0 && str(r.reason) && Payments.METHODS.includes(r.method)
-        && str(r.date) && str(r.user) && items(r.items),
+        && str(r.date) && str(r.user) && items(r.items)
+        && (r.ingredientsReturned === undefined || (Array.isArray(r.ingredientsReturned) && r.ingredientsReturned.every(u => u && id(u.ingredientId) && Ingredients.isAmount(u.qty)))),
       counters: c => id(c.key) && num(c.value),
       closings: c => /^\d{4}-\d{2}-\d{2}$/.test(c.date) && ['startingCash','cashSales','cashRefunds','cashExpenses','expected','actual'].every(k => num(c[k]))
         && Number.isInteger(c.variance) && str(c.closedBy),
       ingredients: i => Ingredients.problem(i) === '',
-      recipes: r => id(r.productId) && Array.isArray(r.lines) && Array.isArray(r.ingredientIds)
+      recipes: r => id(r.productId) && Array.isArray(r.lines) && Array.isArray(r.ingredientIds),
+      ingredientLogs: l => IngredientStock.logProblem(l) === ''
     };
     /* Backups made before these stores existed */
-    ['proofs','activity','refunds','counters','closings','ingredients','recipes'].forEach(name => { if (d && !d[name]) d[name] = []; });
+    ['proofs','activity','refunds','counters','closings','ingredients','recipes','ingredientLogs'].forEach(name => { if (d && !d[name]) d[name] = []; });
     if (!d || d.app !== 'janets-pos' || !Number.isInteger(d.version) || d.version < Backup.OLDEST_VERSION || d.version > Backup.VERSION
       || !DB.stores.every(name => Array.isArray(d[name]) && d[name].every(r => r && checks[name](r))))
       throw new Error('Not a valid backup file.');
@@ -109,6 +116,12 @@ const Backup = {
       const bad = Recipes.problem(recipe, ingredients);
       if (bad) throw new Error('This backup has a recipe that does not make sense: ' + bad);
     }
+    /* Stock history and sales must refer to ingredients that exist, and no history record may appear twice */
+    if (new Set(d.ingredientLogs.map(l => l.id)).size !== d.ingredientLogs.length) throw new Error('This backup has duplicate ingredient stock records.');
+    if (d.ingredientLogs.some(l => !ingredients.has(l.ingredientId))) throw new Error('This backup has stock records for an ingredient that is missing.');
+    if (d.sales.some(s => (s.ingredientUse || []).some(u => !ingredients.has(u.ingredientId)))
+      || d.refunds.some(r => (r.ingredientsReturned || []).some(u => !ingredients.has(u.ingredientId))))
+      throw new Error('This backup has a sale or refund that uses an ingredient that is missing.');
     const numbers = d.sales.map(s => s.number).filter(Boolean);
     if (new Set(numbers).size !== numbers.length) throw new Error('This backup has duplicate transaction numbers.');
     let skipped = 0;
