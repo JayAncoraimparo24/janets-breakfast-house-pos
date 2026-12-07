@@ -35,7 +35,7 @@ Views.pos = async function (root) {
 
   /* Prices always come from the database, never from the saved cart */
   const lines = () => Object.entries(POS.cart).filter(([id]) => byId.has(id)).map(([id, qty]) => ({p:byId.get(id), qty}));
-  const problem = ({p, qty}) => !Products.canSell(p) ? 'Not available' : p.stock !== null && qty > p.stock ? `Only ${p.stock} left` : '';
+  const problem = ({p, qty}) => !Products.canSell(p) ? 'Not available' : p.stock !== null && qty > Products.free(p) ? `Only ${Products.free(p)} left` : '';
   const total = items => items.reduce((sum, x) => sum + (x.p.price || 0) * x.qty, 0);
 
   function drawCart() {
@@ -59,7 +59,7 @@ Views.pos = async function (root) {
 
   function change(id, delta) {
     const p = byId.get(id), qty = (POS.cart[id] || 0) + delta;
-    if (delta > 0 && p.stock !== null && qty > p.stock) return toast('Not enough stock.');
+    if (delta > 0 && p.stock !== null && qty > Products.free(p)) return toast('Not enough stock.');
     if (qty > 0) POS.cart[id] = qty; else delete POS.cart[id];
     POS.save();
     drawCart();

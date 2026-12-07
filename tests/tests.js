@@ -185,6 +185,108 @@ async function main() {
   $('dlg').querySelector('[data-do=step]').click();
   await new Promise(res => setTimeout(res, 400));
   same(Orders.statusOf(await DB.get('sales', open.id)), 'preparing', 'step button moves the order to preparing');
+
+  /* Pending payments hold stock */
+  App.user = admin;
+  const put = (id, stock) => DB.put('products', {id, name:'Item ' + id, category:'', price:1000, stock, minStock:null, available:true, archived:false});
+  const prod = id => DB.get('products', id);
+  const hold = (id, qty, over = {}) => save({status:'pending', paidAt:null, method:'GCash', received:null, change:null,
+    items:[{productId:id, name:'Item ' + id, qty, price:1000}], total:qty * 1000, ...over});
+  const seq = sale => Number(sale.number.slice(-3));
+
+  await put('q01', 10);
+  const heldA = await hold('q01', 4);
+  let q = await prod('q01');
+  same([q.stock, q.reserved, Products.free(q), heldA.reserved], [10, 4, 6, true], 'pending payment holds its items without changing the shelf count');
+  same((await DB.all('logs')).filter(l => l.productId === 'q01' && l.type === 'reserve').length, 1, 'the hold is written to the stock history');
+  const heldB = await hold('q01', 6);
+  q = await prod('q01');
+  same([q.stock, q.reserved, Products.free(q)], [10, 10, 0], 'a second pending payment can use the rest of the stock');
+  check(Products.isOut(q) && !Products.canSell(q), 'a fully held product shows as out of stock in the POS');
+  const salesBefore = (await DB.all('sales')).length;
+  await fails(() => hold('q01', 1), 'a third pending payment cannot take held stock');
+  await fails(() => save({items:[{productId:'q01', name:'Item q01', qty:1, price:1000}], total:1000}), 'a cash sale cannot take held stock');
+  await fails(() => Inventory.consume('q01', 1, 'staff'), 'personal consumption cannot take held stock');
+  await fails(() => Inventory.setStock('q01', 9, 'count'), 'stock cannot be set below the held amount');
+  same([(await DB.all('sales')).length, (await prod('q01')).reserved], [salesBefore, 10], 'failed attempts leave no sale and no extra hold');
+
+  await Payments.confirm(heldA.id);
+  q = await prod('q01');
+  const confirmedA = await DB.get('sales', heldA.id);
+  same([q.stock, q.reserved, confirmedA.status, confirmedA.reserved], [6, 6, 'paid', false], 'confirming turns the hold into a sale (stock taken once)');
+  await fails(() => Payments.confirm(heldA.id), 'a confirmed sale cannot be confirmed again');
+  same([(await prod('q01')).stock, (await prod('q01')).reserved], [6, 6], 'stock is unchanged after the repeated confirm');
+  same((await DB.all('logs')).filter(l => l.productId === 'q01' && l.type === 'sale' && l.note === heldA.number).map(l => [l.before, l.after, l.qty]), [[10, 6, 4]], 'one sale entry for the confirmed order');
+
+  await Payments.cancel(heldB.id, 'customer left');
+  q = await prod('q01');
+  same([q.stock, q.reserved, Products.free(q), (await DB.get('sales', heldB.id)).reserved], [6, 0, 6, false], 'cancelling a pending payment releases its hold');
+  await fails(() => Payments.cancel(heldB.id, 'again'), 'a cancelled sale cannot release stock twice');
+  same((await prod('q01')).reserved, 0, 'stock is unchanged after the repeated cancel');
+  check((await DB.all('logs')).some(l => l.productId === 'q01' && l.type === 'release' && l.qty === 6), 'the release is written to the stock history');
+  await hold('q01', 6);
+  same((await prod('q01')).reserved, 6, 'released stock can be held again');
+
+  await put('q02', 10);
+  const lastOk = await hold('q02', 1);
+  const race = await Promise.allSettled(Array.from({length:5}, () => hold('q02', 3)));
+  const winners = race.filter(r => r.status === 'fulfilled').map(r => r.value);
+  q = await prod('q02');
+  same([winners.length, q.reserved, q.stock], [3, 10, 10], 'five pending payments of 3 compete for 9 free: three win, two are refused');
+  const nums = winners.map(seq).sort((x, y) => x - y);
+  check(nums.every((n, i) => n === seq(lastOk) + 1 + i), 'refused attempts did not use up transaction numbers');
+
+  await put('q03', 5);
+  const oldPending = n => makeSale({status:'pending', paidAt:null, method:'GCash', received:null, change:null, number:n,
+    items:[{productId:'q03', name:'Item q03', qty:2, price:1000}], total:2000});
+  const legacy = oldPending('JBH-LEGACY-1'), legacy2 = oldPending('JBH-LEGACY-2');
+  await DB.tx(['sales'], s => { s('sales').add(legacy); s('sales').add(legacy2); }); /* saved before holds existed: no reserved flag */
+  await Payments.confirm(legacy.id);
+  q = await prod('q03');
+  same([q.stock, q.reserved || 0], [3, 0], 'a pending sale saved before holds existed still takes its stock when confirmed');
+  await Payments.cancel(legacy2.id, 'test');
+  q = await prod('q03');
+  same([q.stock, q.reserved || 0], [3, 0], 'cancelling a pending sale saved before holds existed changes no stock');
+
+  await put('q04', null);
+  const untracked = await hold('q04', 50);
+  q = await prod('q04');
+  check(q.stock === null && !q.reserved && untracked.reserved === true, 'a product without tracked stock holds nothing');
+  await Payments.confirm(untracked.id);
+  same([(await DB.get('sales', untracked.id)).status, (await prod('q04')).stock], ['paid', null], 'untracked product still confirms normally');
+
+  const everySale = await DB.all('sales'), everyProduct = await DB.all('products'), expectedHeld = {};
+  everySale.filter(x => x.status === 'pending' && x.reserved).forEach(x => x.items.forEach(i => { expectedHeld[i.productId] = (expectedHeld[i.productId] || 0) + i.qty; }));
+  same(everyProduct.filter(p => (p.reserved || 0) !== (expectedHeld[p.id] || 0)).map(p => p.id), [], 'held amounts always equal the pending sales that hold them');
+
+  const heldBackup = Backup.parse(JSON.stringify(await Backup.create()));
+  same(heldBackup.data.products.find(p => p.id === 'q02').reserved, 10, 'backup keeps held stock');
+  const tooMuch = JSON.parse(JSON.stringify(await Backup.create()));
+  tooMuch.products.find(p => p.id === 'q02').reserved = 99;
+  await fails(() => Backup.parse(JSON.stringify(tooMuch)), 'backup that holds more than the stock is refused');
+
+  /* Best sellers are grouped by product id */
+  const timeToday = time => new Date(`${today}T${time}`).toISOString();
+  const paidSale = (id, time, items, over = {}) => ({id, number:id, date:timeToday(time), paidAt:timeToday(time), status:'paid', method:'Cash', items,
+    total:items.reduce((t, i) => t + i.qty * i.price, 0), ...over});
+  const bestSales = [
+    paidSale('b1', '08:00:00', [{productId:'r01', name:'Hungarian', qty:2, price:5000}]),
+    paidSale('b2', '09:00:00', [{productId:'r01', name:'Hungarian Special', qty:3, price:6000}, {productId:'r02', name:'Egg', qty:1, price:2000}]),
+    paidSale('b3', '10:00:00', [{productId:'', name:'Old Dish', qty:1, price:3000}]),
+    paidSale('b4', '10:30:00', [{name:'Old Dish', qty:1, price:3000}]),
+    paidSale('b5', '11:00:00', [{productId:'r02', name:'Egg', qty:99, price:2000}], {status:'pending', paidAt:null}),
+    paidSale('b6', '11:30:00', [{productId:'r02', name:'Egg', qty:99, price:2000}], {status:'cancelled'})
+  ];
+  const bestSummary = Reports.summary(bestSales, [], [today, today]);
+  same(bestSummary.best, [['Hungarian Special', 5, 28000], ['Old Dish', 2, 6000], ['Egg', 1, 2000]],
+    'a renamed product is one entry with combined quantity, its latest name and correct revenue; pending and cancelled sales are left out');
+  same([bestSummary.total, bestSummary.count], [36000, 4], 'sales totals are unchanged by the grouping');
+  const bestHtml = Reports.best(bestSummary.best);
+  check((bestHtml.match(/Hungarian/g) || []).length === 1 && bestHtml.includes('5 sold'), 'the best sellers list shows the renamed product once');
+  const twoEggs = Reports.summary([paidSale('b7', '08:00:00', [{productId:'r02', name:'Egg', qty:1, price:100}, {productId:'r03', name:'Egg', qty:1, price:100}])], [], [today, today]);
+  same(twoEggs.best.length, 2, 'two different products with the same name stay separate');
+  const manyItems = Array.from({length:7}, (_, i) => ({productId:'m' + i, name:'M' + i, qty:i + 1, price:100}));
+  same(Reports.summary([paidSale('b8', '08:00:00', manyItems)], [], [today, today]).best.map(b => b[0]), ['M6', 'M5', 'M4', 'M3', 'M2'], 'best sellers keep the top five, highest first');
 }
 
 main().catch(e => { failed++; lines.push('FAIL crashed: ' + (e.stack || e)); }).finally(() => {

@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'janets-pos-v22';
+const CACHE = 'janets-pos-v23';
 /* On a weak connection, use the saved copy instead of waiting longer than this */
 const NETWORK_WAIT_MS = 4000;
 const FILES = ['./', 'index.html', 'manifest.json', 'css/style.css', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/logo.png', 'assets/icons/favicon.png',

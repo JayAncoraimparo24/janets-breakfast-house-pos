@@ -3,14 +3,17 @@ const Products = {
   async list(includeArchived = false) {
     return (await DB.all('products')).filter(p => includeArchived || !p.archived).sort((a, b) => a.id.localeCompare(b.id));
   },
-  isOut: p => !p.available || p.stock === 0,
-  isLow: p => !Products.isOut(p) && p.stock !== null && p.minStock !== null && p.stock <= p.minStock,
+  /* Stock that can still be promised to a new order: what is on the shelf minus the amounts
+     held for pending payments. Null means the product's stock is not tracked. */
+  free: p => p.stock === null ? null : p.stock - (p.reserved || 0),
+  isOut: p => !p.available || (p.stock !== null && Products.free(p) <= 0),
+  isLow: p => !Products.isOut(p) && p.stock !== null && p.minStock !== null && Products.free(p) <= p.minStock,
   canSell: p => !p.archived && !Products.isOut(p) && p.price !== null,
   status(p) {
     if (p.archived) return 'Archived';
-    if (Products.isOut(p)) return 'Out of stock';
+    if (Products.isOut(p)) return p.reserved ? `Out of stock (${p.reserved} held for pending payment)` : 'Out of stock';
     if (p.stock === null) return 'Stock not tracked';
-    return `${p.stock} in stock${Products.isLow(p) ? ' (low)' : ''}`;
+    return `${Products.free(p)} in stock${Products.isLow(p) ? ' (low)' : ''}${p.reserved ? `, ${p.reserved} held for pending payment` : ''}`;
   },
   card(p, blob, act, disabled) {
     return `<button class="card" data-act="${act}" data-id="${esc(p.id)}" ${disabled ? 'disabled' : ''}>
@@ -92,8 +95,11 @@ const Products = {
                 current.archived !== next.archived && (next.archived ? 'archived' : 'restored from archive')].filter(Boolean);
               if (edits.length) Activity.add(s, 'Product edited', `${next.name}: ${edits.join(', ')}`);
             }
-            /* Keep the latest stock unless this form changed it */
+            /* Keep the latest stock unless this form changed it. Held stock is never taken from the form,
+               because pending payments may have changed it since the form was opened. */
             if (current && !stockEdited) next.stock = current.stock;
+            next.reserved = current?.reserved || 0;
+            if (next.stock !== null && next.stock < next.reserved) throw new Error(`${next.reserved} are held for pending payments. Stock cannot be lower than that.`);
             s('products').put(next);
             const before = current ? current.stock : null;
             if (before !== next.stock) {

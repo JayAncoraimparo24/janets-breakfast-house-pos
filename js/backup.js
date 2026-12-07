@@ -70,7 +70,8 @@ const Backup = {
     const checks = {
       users: u => id(u.id) && id(u.name) && Auth.ROLES.includes(u.role) && str(u.salt) && str(u.hash) && typeof u.active === 'boolean',
       products: p => id(p.id) && str(p.name) && str(p.category) && optional(p.price) && optional(p.stock) && optional(p.minStock)
-        && typeof p.available === 'boolean' && typeof p.archived === 'boolean',
+        && typeof p.available === 'boolean' && typeof p.archived === 'boolean'
+        && (p.reserved === undefined || (num(p.reserved) && (p.stock === null || p.reserved <= p.stock))),
       images: i => id(i.productId) && str(i.data),
       qrCodes: q => Payments.QR.includes(q.method) && str(q.data),
       sales: s => id(s.id) && str(s.date) && ['paid','pending','cancelled'].includes(s.status) && Payments.METHODS.includes(s.method)

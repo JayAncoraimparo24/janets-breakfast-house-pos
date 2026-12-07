@@ -3,14 +3,19 @@ const Payments = {
   METHODS: ['Cash','GCash','GoTyme','Other'],
   QR: ['GCash','GoTyme'],
 
-  /* Save a sale. The transaction number is given here and stock is deducted only when it is paid,
-     all in one transaction, so a failure leaves no number used and no stock taken. */
+  /* Save a sale. The transaction number is given here. A paid sale takes its stock right away; a pending one
+     holds its stock until it is confirmed or cancelled. All in one transaction, so a failure leaves no number
+     used and no stock taken or held. */
   async record(sale, proof) {
     await DB.tx(['sales','products','logs','proofs','counters','activity'], async s => {
       sale.number = await Orders.nextNumber(s, sale.date);
       sale.orderStatus = 'pending';
       sale.statusHistory = [{status:'pending', at:sale.date, by:sale.cashier}];
       if (sale.status === 'paid') await Inventory.move(s, sale.items, -1, 'sale', sale.number);
+      else {
+        await Inventory.reserve(s, sale.items, sale.number);
+        sale.reserved = true;
+      }
       s('sales').add(sale);
       if (proof) s('proofs').put({saleId:sale.id, blob:proof});
       Activity.add(s, 'Order created', `${sale.number} ${peso(sale.total)} via ${sale.method}${sale.status === 'pending' ? ' (payment pending)' : ''}`);
@@ -22,8 +27,11 @@ const Payments = {
       const sale = await DB.req(s('sales').get(id));
       if (!sale || sale.status !== 'pending') throw new Error('This sale is not pending.');
       if (Orders.statusOf(sale) === 'cancelled') throw new Error('This order was cancelled.');
-      await Inventory.move(s, sale.items, -1, 'sale', Orders.numberOf(sale));
-      Object.assign(sale, {status:'paid', paidAt:new Date().toISOString(), confirmedBy:App.user.name});
+      /* The stock was already held, so it is turned into a sale instead of being taken a second time.
+         Pending sales saved before holds existed take their stock now, as they always did. */
+      if (sale.reserved) await Inventory.settle(s, sale.items, 'sold', Orders.numberOf(sale));
+      else await Inventory.move(s, sale.items, -1, 'sale', Orders.numberOf(sale));
+      Object.assign(sale, {status:'paid', reserved:false, paidAt:new Date().toISOString(), confirmedBy:App.user.name});
       s('sales').put(sale);
       Activity.add(s, 'Payment confirmed', `${Orders.numberOf(sale)} ${peso(sale.total)} via ${sale.method}`);
       return sale;
@@ -41,6 +49,7 @@ const Payments = {
       if ((await DB.req(s('refunds').getAll())).some(r => r.saleId === id)) throw new Error('This sale already has a refund, so it cannot be cancelled.');
       if (!Orders.canMove(Orders.statusOf(sale), 'cancelled')) throw new Error('A completed order cannot be cancelled. Use Refund instead.');
       if (sale.status === 'paid') await Inventory.move(s, sale.items, 1, 'cancel', Orders.numberOf(sale));
+      if (sale.reserved) { await Inventory.settle(s, sale.items, 'released', Orders.numberOf(sale)); sale.reserved = false; }
       Activity.add(s, 'Sale cancelled', `${Orders.numberOf(sale)} ${peso(sale.total)} (was ${sale.status}): ${reason}`);
       Object.assign(sale, {status:'cancelled', orderStatus:'cancelled', cancelledAt:new Date().toISOString(), cancelledBy:App.user.name, cancelReason:reason});
       sale.statusHistory = [...(sale.statusHistory || []), {status:'cancelled', at:sale.cancelledAt, by:App.user.name}];
@@ -82,7 +91,7 @@ const Payments = {
                 '<span class="muted">Picture of the customer\'s payment receipt (optional)</span>' + Images.proofButtons() +
                 '<div class="pic qr" data-proof-preview hidden></div>' +
                 `<label class="check"><input type="checkbox" name="verified">I checked that the payment was received</label>
-                <span class="muted">Not yet received? Save it as pending. Pending sales do not count and do not deduct stock.</span>
+                <span class="muted">Not yet received? Save it as pending. Pending sales do not count as sales yet, but their items are held so no one else can take them.</span>
                 <button type="button" data-pending>Save as pending</button>`;
               detail.querySelector('[data-pending]').onclick = () => save(form, 'pending');
               Images.onProof(detail, blob => {

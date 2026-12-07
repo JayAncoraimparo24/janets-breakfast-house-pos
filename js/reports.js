@@ -29,10 +29,18 @@ const Reports = {
     paid.forEach(s => {
       total += s.total;
       methods[s.method] = (methods[s.method] || 0) + s.total;
-      s.items.forEach(i => sold.set(i.name, (sold.get(i.name) || 0) + i.qty));
+      /* Grouped by product id so a renamed product stays one entry and shows its latest name.
+         Sales from the first version have no id and fall back to the name. */
+      s.items.forEach(i => {
+        const key = i.productId || 'name:' + i.name, line = sold.get(key) || {name:i.name, qty:0, revenue:0, at:''};
+        line.qty += i.qty;
+        line.revenue += i.qty * i.price;
+        if (s.paidAt >= line.at) { line.name = i.name; line.at = s.paidAt; }
+        sold.set(key, line);
+      });
     });
     return {total, count:paid.length, methods, refunded, netSales:total - refunded, expenses:spent, net:total - refunded - spent,
-      best:[...sold].sort((a, b) => b[1] - a[1]).slice(0, 5)};
+      best:[...sold.values()].sort((a, b) => b.qty - a.qty).slice(0, 5).map(l => [l.name, l.qty, l.revenue])};
   },
 
   stat: (label, value) => `<div class="panel"><span class="muted">${esc(label)}</span><b>${esc(value)}</b></div>`,

@@ -1,6 +1,7 @@
 'use strict';
 const Inventory = {
-  LABELS: {initial:'Initial stock', manual:'Manual update', sale:'Sale', cancel:'Cancelled sale', refund:'Refunded items returned', personal:'Personal consumption'},
+  LABELS: {initial:'Initial stock', manual:'Manual update', sale:'Sale', cancel:'Cancelled sale', refund:'Refunded items returned', personal:'Personal consumption',
+    reserve:'Held for pending payment', release:'Hold released'},
   log: (product, type, before, after, note, qty = null) => ({id:newId('log'), date:new Date().toISOString(),
     productId:product.id, name:product.name, type, before, after, qty, note, userId:App.user.id, user:App.user.name}),
 
@@ -13,10 +14,42 @@ const Inventory = {
       const before = p.stock;
       if (direction < 0) {
         if (p.archived || !p.available) throw new Error(`${p.name} is not available.`);
-        if (before !== null && before < item.qty) throw new Error(`Not enough stock for ${p.name} (${before} left).`);
+        /* Stock held for pending payments is not available to anyone else */
+        if (before !== null && Products.free(p) < item.qty) throw new Error(`Not enough stock for ${p.name} (${Products.free(p)} left).`);
       }
       if (before !== null) { p.stock = before + direction * item.qty; s('products').put(p); }
       s('logs').add(Inventory.log(p, type, before, p.stock, note, item.qty));
+    }
+  },
+
+  /* Hold stock for a payment that is not confirmed yet. The shelf count does not change, only the held amount,
+     so the stock is neither sold twice nor taken twice. Must run inside the same DB.tx as the pending sale. */
+  async reserve(s, items, note) {
+    for (const item of items) {
+      const p = await DB.req(s('products').get(item.productId));
+      if (!p) throw new Error('A product in this order no longer exists.');
+      if (p.archived || !p.available) throw new Error(`${p.name} is not available.`);
+      if (p.stock === null) continue;
+      if (Products.free(p) < item.qty) throw new Error(`Not enough stock for ${p.name} (${Products.free(p)} left).`);
+      p.reserved = (p.reserved || 0) + item.qty;
+      s('products').put(p);
+      s('logs').add(Inventory.log(p, 'reserve', p.stock, p.stock, note, item.qty));
+    }
+  },
+
+  /* Give the held stock back (payment cancelled) or turn it into a real sale (payment confirmed) */
+  async settle(s, items, outcome, note) {
+    for (const item of items) {
+      const p = await DB.req(s('products').get(item.productId));
+      if (!p || p.stock === null) continue;
+      const held = Math.min(item.qty, p.reserved || 0);
+      p.reserved = (p.reserved || 0) - held;
+      if (outcome === 'sold') {
+        if (p.stock < held) throw new Error(`Not enough stock for ${p.name} (${p.stock} left).`);
+        p.stock -= held;
+      }
+      s('products').put(p);
+      s('logs').add(Inventory.log(p, outcome === 'sold' ? 'sale' : 'release', outcome === 'sold' ? p.stock + held : p.stock, p.stock, note, held));
     }
   },
 
@@ -35,6 +68,7 @@ const Inventory = {
       if (!p) throw new Error('This product no longer exists.');
       const before = p.stock;
       if (before === stock) return;
+      if (stock !== null && stock < (p.reserved || 0)) throw new Error(`${p.reserved} are held for pending payments. Stock cannot be lower than that.`);
       p.stock = stock;
       s('products').put(p);
       s('logs').add(Inventory.log(p, 'manual', before, stock, note));
@@ -61,7 +95,7 @@ Views.inventory = async function (root) {
 
   actions(root, {
     consume: () => {
-      const options = products.filter(p => p.available && p.stock !== 0);
+      const options = products.filter(p => p.available && Products.free(p) !== 0);
       if (!options.length) return toast('No available products.');
       modal('Personal consumption',
         `<label>Product<select name="id">${options.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>` +
