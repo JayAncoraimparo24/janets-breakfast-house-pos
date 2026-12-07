@@ -1,7 +1,9 @@
 'use strict';
-const CACHE = 'janets-pos-v20';
+const CACHE = 'janets-pos-v22';
+/* On a weak connection, use the saved copy instead of waiting longer than this */
+const NETWORK_WAIT_MS = 4000;
 const FILES = ['./', 'index.html', 'manifest.json', 'css/style.css', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/logo.png', 'assets/icons/favicon.png',
-  ...['database','ui','auth','images','products','inventory','payments','pos','receipts','reports','dashboard','expenses','backup','app']
+  ...['database','ui','auth','images','products','inventory','payments','pos','receipts','reports','dashboard','orders','refunds','history','closing','exports','expenses','activity','backup','app']
     .map(name => `js/${name}.js`)];
 
 self.addEventListener('install', event => {
@@ -12,15 +14,21 @@ self.addEventListener('activate', event => {
     .then(keys => Promise.all(keys.filter(k => k.startsWith('janets-pos-') && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
-/* Network first so updates show up; the cache is used when offline */
+/* Network first so updates show up. The saved copy is used when offline, or when the network is too slow. */
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
-  event.respondWith(fetch(request, {cache:'no-cache'}).then(response => {
+  const saved = () => caches.match(request, {ignoreSearch:true});
+  const network = fetch(request, {cache:'no-cache'}).then(response => {
     if (response.ok) {
       const copy = response.clone();
       caches.open(CACHE).then(cache => cache.put(request, copy));
     }
     return response;
-  }).catch(() => caches.match(request, {ignoreSearch:true}).then(hit => hit || Response.error())));
+  });
+  /* If nothing is saved yet, keep waiting for the network */
+  const tooSlow = new Promise(resolve => setTimeout(resolve, NETWORK_WAIT_MS)).then(async () => (await saved()) || network);
+  /* Let the slow request finish and refresh the saved copy */
+  event.waitUntil(network.catch(() => {}));
+  event.respondWith(Promise.race([network, tooSlow]).catch(() => saved().then(hit => hit || Response.error())));
 });

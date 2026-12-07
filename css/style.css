@@ -152,7 +152,6 @@ button.primary:not(:disabled){box-shadow:0 6px 16px color-mix(in srgb,var(--acce
 .initial{font-size:38px;font-weight:700;color:var(--accent-text);opacity:.75}
 .hello{margin:0 0 16px}
 .hello h2{margin:0}
-@media print{body::before{display:none}}
 
 /* ---------- Floating bottom menu with a pill behind the open page ---------- */
 nav{left:50%;right:auto;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(440px,calc(100% - 24px));
@@ -194,7 +193,6 @@ nav button.on svg{animation:bump .3s ease-out}
 #scrollBtn:not([hidden]),.orderbar:not([hidden]){animation:rise .22s ease-out}
 .auth{animation:rise .3s ease-out}
 @keyframes bump{50%{transform:translateY(-3px) scale(1.12)}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* The login screen is always light so the logo stays readable without a box */
 :root[data-theme=dark]:has(.auth){

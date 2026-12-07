@@ -23,7 +23,12 @@ const Products = {
   /* Sales and stock history keep their own copy of the name and price */
   async remove(id) {
     Auth.requireAdmin();
-    await DB.tx(['products','images'], s => { s('products').delete(id); s('images').delete(id); });
+    await DB.tx(['products','images','activity'], async s => {
+      const product = await DB.req(s('products').get(id));
+      s('products').delete(id);
+      s('images').delete(id);
+      Activity.add(s, 'Product deleted', product?.name || id);
+    });
     delete POS.cart[id];
     POS.save();
   },
@@ -74,13 +79,27 @@ const Products = {
             available:d.has('available'), archived:d.has('archived')};
           if (!next.name) throw new Error('Name is required.');
           const stockEdited = d.get('stock') !== String(p.stock ?? '');
-          await DB.tx(['products','images','logs'], async s => {
+          await DB.tx(['products','images','logs','activity'], async s => {
             const current = await DB.req(s('products').get(p.id));
+            const sameName = (await DB.req(s('products').getAll())).some(x => x.id !== p.id && x.name.trim().toLowerCase() === next.name.toLowerCase());
+            if (sameName) throw new Error('A product with this name already exists.');
+            const price = x => x === null ? 'no price' : peso(x);
+            if (!current) Activity.add(s, 'Product added', `${next.name}, ${price(next.price)}`);
+            else {
+              if (current.price !== next.price) Activity.add(s, 'Price changed', `${next.name}: ${price(current.price)} to ${price(next.price)}`);
+              const edits = [current.name !== next.name && `name was ${current.name}`, current.category !== next.category && 'category',
+                current.available !== next.available && (next.available ? 'now available' : 'not available'),
+                current.archived !== next.archived && (next.archived ? 'archived' : 'restored from archive')].filter(Boolean);
+              if (edits.length) Activity.add(s, 'Product edited', `${next.name}: ${edits.join(', ')}`);
+            }
             /* Keep the latest stock unless this form changed it */
             if (current && !stockEdited) next.stock = current.stock;
             s('products').put(next);
             const before = current ? current.stock : null;
-            if (before !== next.stock) s('logs').add(Inventory.log(next, current ? 'manual' : 'initial', before, next.stock, ''));
+            if (before !== next.stock) {
+              s('logs').add(Inventory.log(next, current ? 'manual' : 'initial', before, next.stock, ''));
+              if (current) Activity.add(s, 'Inventory adjusted', `${next.name}: stock ${before ?? 'not tracked'} to ${next.stock ?? 'not tracked'}`);
+            }
             if (pending) s('images').put({productId:p.id, blob:pending});
             if (pending === null) s('images').delete(p.id);
           });

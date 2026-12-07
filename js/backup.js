@@ -1,5 +1,7 @@
 'use strict';
 const Backup = {
+  VERSION: 4, /* 3 added the activity log, 4 refunds, transaction numbers and cash closings; older files still restore */
+  OLDEST_VERSION: 2,
   toDataURL: blob => new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(r.result);
@@ -13,7 +15,7 @@ const Backup = {
   },
 
   async create() {
-    const data = {app:'janets-pos', version:2, createdAt:new Date().toISOString()};
+    const data = {app:'janets-pos', version:Backup.VERSION, createdAt:new Date().toISOString()};
     for (const name of DB.stores) data[name] = await DB.all(name);
     for (const name of ['images','qrCodes','proofs'])
       data[name] = await Promise.all(data[name].map(async ({blob, ...rest}) => ({...rest, data:await Backup.toDataURL(blob)})));
@@ -77,14 +79,24 @@ const Backup = {
       logs: l => id(l.id) && str(l.date) && str(l.name) && str(l.type) && str(l.user) && optional(l.before) && optional(l.after) && optional(l.qty),
       expenses: e => id(e.id) && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && str(e.category) && num(e.amount) && str(e.user),
       days: x => id(x.date) && str(x.open) && str(x.close),
-      proofs: p => id(p.saleId) && str(p.data)
+      proofs: p => id(p.saleId) && str(p.data),
+      activity: a => id(a.id) && str(a.date) && str(a.action) && str(a.detail) && str(a.user),
+      refunds: r => id(r.id) && id(r.saleId) && str(r.number) && num(r.amount) && r.amount > 0 && str(r.reason) && Payments.METHODS.includes(r.method)
+        && str(r.date) && str(r.user) && items(r.items),
+      counters: c => id(c.key) && num(c.value),
+      closings: c => /^\d{4}-\d{2}-\d{2}$/.test(c.date) && ['startingCash','cashSales','cashRefunds','cashExpenses','expected','actual'].every(k => num(c[k]))
+        && Number.isInteger(c.variance) && str(c.closedBy)
     };
-    if (d && !d.proofs) d.proofs = []; /* backups made before receipt pictures */
-    if (!d || d.app !== 'janets-pos' || d.version !== 2 || !DB.stores.every(name => Array.isArray(d[name]) && d[name].every(r => r && checks[name](r))))
+    /* Backups made before these stores existed */
+    ['proofs','activity','refunds','counters','closings'].forEach(name => { if (d && !d[name]) d[name] = []; });
+    if (!d || d.app !== 'janets-pos' || !Number.isInteger(d.version) || d.version < Backup.OLDEST_VERSION || d.version > Backup.VERSION
+      || !DB.stores.every(name => Array.isArray(d[name]) && d[name].every(r => r && checks[name](r))))
       throw new Error('Not a valid backup file.');
     if (!d.users.some(u => u.active && u.role === 'admin')) throw new Error('This backup has no Admin account.');
     if (d.users.filter(u => u.active).length > Auth.MAX_ACTIVE) throw new Error(`This backup has more than ${Auth.MAX_ACTIVE} active accounts.`);
     if (new Set(d.users.map(u => u.name.trim().toLowerCase())).size !== d.users.length) throw new Error('This backup has duplicate usernames.');
+    const numbers = d.sales.map(s => s.number).filter(Boolean);
+    if (new Set(numbers).size !== numbers.length) throw new Error('This backup has duplicate transaction numbers.');
     let skipped = 0;
     for (const name of ['images','qrCodes','proofs'])
       d[name] = d[name].flatMap(({data, ...rest}) => {
@@ -138,7 +150,9 @@ Views.settings = async function (root) {
     const apply = async text => {
       Auth.requireAdmin();
       const {data, skipped} = Backup.parse(text);
+      const admin = App.user;
       await Backup.restore(data);
+      await Activity.record('Backup restored', skipped ? `${skipped} damaged image(s) skipped` : '', admin);
       POS.clear();
       Auth.logout();
       toast(skipped ? `Restored. ${skipped} damaged image(s) skipped.` : 'Backup restored. Log in again.');
@@ -167,6 +181,7 @@ Views.settings = async function (root) {
         const file = await Backup.lock(JSON.stringify(await Backup.create()), password);
         Receipts.download(`janets-pos-backup-${dayKey()}.json`, file, 'application/json');
         localStorage.setItem('lastBackup', new Date().toISOString());
+        await Activity.record('Backup downloaded');
         App.render();
       }})
   });

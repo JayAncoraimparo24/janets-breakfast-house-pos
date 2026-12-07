@@ -13,18 +13,23 @@ const upgradeSaleV1 = s => ({id:s.id, date:s.date, paidAt:s.date, status:'paid',
   items:s.items.map(i => ({productId:i.productId || '', name:i.name, qty:i.qty, price:Math.round(i.price * 100)}))});
 
 const DB = {
-  stores: ['users','products','images','qrCodes','sales','logs','expenses','days','proofs'],
+  stores: ['users','products','images','qrCodes','sales','logs','expenses','days','proofs','activity','refunds','counters','closings'],
+  VERSION: 5,
+  name: 'janets-pos', /* tests open a separate database */
   db: null,
 
   open() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open('janets-pos', 3);
+      const request = indexedDB.open(DB.name, DB.VERSION);
       request.onupgradeneeded = event => {
         const db = request.result, tx = request.transaction;
-        const keys = {images:'productId', qrCodes:'method', days:'date', proofs:'saleId'};
+        const keys = {images:'productId', qrCodes:'method', days:'date', proofs:'saleId', counters:'key', closings:'date'};
         DB.stores.forEach(name => {
           if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, {keyPath: keys[name] || 'id'});
         });
+        /* Two sales can never share a transaction number. Older sales have none and are skipped by the index. */
+        const sales = tx.objectStore('sales');
+        if (!sales.indexNames.contains('number')) sales.createIndex('number', 'number', {unique:true});
         if (event.oldVersion === 0) {
           PRODUCT_NAMES.forEach((name, i) => tx.objectStore('products').add({id:'p' + String(i + 1).padStart(2, '0'),
             name, category:'', price:null, stock:null, minStock:null, available:true, archived:false}));

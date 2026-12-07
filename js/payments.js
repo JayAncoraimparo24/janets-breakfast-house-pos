@@ -3,33 +3,47 @@ const Payments = {
   METHODS: ['Cash','GCash','GoTyme','Other'],
   QR: ['GCash','GoTyme'],
 
-  /* Save a sale. Stock is deducted only when it is paid, in the same transaction. */
+  /* Save a sale. The transaction number is given here and stock is deducted only when it is paid,
+     all in one transaction, so a failure leaves no number used and no stock taken. */
   async record(sale, proof) {
-    await DB.tx(['sales','products','logs','proofs'], async s => {
-      if (sale.status === 'paid') await Inventory.move(s, sale.items, -1, 'sale', sale.id);
+    await DB.tx(['sales','products','logs','proofs','counters','activity'], async s => {
+      sale.number = await Orders.nextNumber(s, sale.date);
+      sale.orderStatus = 'pending';
+      sale.statusHistory = [{status:'pending', at:sale.date, by:sale.cashier}];
+      if (sale.status === 'paid') await Inventory.move(s, sale.items, -1, 'sale', sale.number);
       s('sales').add(sale);
       if (proof) s('proofs').put({saleId:sale.id, blob:proof});
+      Activity.add(s, 'Order created', `${sale.number} ${peso(sale.total)} via ${sale.method}${sale.status === 'pending' ? ' (payment pending)' : ''}`);
     });
   },
 
   async confirm(id) {
-    return DB.tx(['sales','products','logs'], async s => {
+    return DB.tx(['sales','products','logs','activity'], async s => {
       const sale = await DB.req(s('sales').get(id));
       if (!sale || sale.status !== 'pending') throw new Error('This sale is not pending.');
-      await Inventory.move(s, sale.items, -1, 'sale', sale.id);
+      if (Orders.statusOf(sale) === 'cancelled') throw new Error('This order was cancelled.');
+      await Inventory.move(s, sale.items, -1, 'sale', Orders.numberOf(sale));
       Object.assign(sale, {status:'paid', paidAt:new Date().toISOString(), confirmedBy:App.user.name});
       s('sales').put(sale);
+      Activity.add(s, 'Payment confirmed', `${Orders.numberOf(sale)} ${peso(sale.total)} via ${sale.method}`);
       return sale;
     });
   },
 
-  async cancel(id) {
+  /* A reason is required so a cancelled sale can be explained later */
+  async cancel(id, reason) {
     Auth.requireAdmin();
-    await DB.tx(['sales','products','logs'], async s => {
+    reason = (reason || '').trim();
+    if (!reason) throw new Error('Write the reason for cancelling.');
+    await DB.tx(['sales','products','logs','activity','refunds'], async s => {
       const sale = await DB.req(s('sales').get(id));
       if (!sale || sale.status === 'cancelled') throw new Error('This sale cannot be cancelled.');
-      if (sale.status === 'paid') await Inventory.move(s, sale.items, 1, 'cancel', sale.id);
-      Object.assign(sale, {status:'cancelled', cancelledAt:new Date().toISOString(), cancelledBy:App.user.name});
+      if ((await DB.req(s('refunds').getAll())).some(r => r.saleId === id)) throw new Error('This sale already has a refund, so it cannot be cancelled.');
+      if (!Orders.canMove(Orders.statusOf(sale), 'cancelled')) throw new Error('A completed order cannot be cancelled. Use Refund instead.');
+      if (sale.status === 'paid') await Inventory.move(s, sale.items, 1, 'cancel', Orders.numberOf(sale));
+      Activity.add(s, 'Sale cancelled', `${Orders.numberOf(sale)} ${peso(sale.total)} (was ${sale.status}): ${reason}`);
+      Object.assign(sale, {status:'cancelled', orderStatus:'cancelled', cancelledAt:new Date().toISOString(), cancelledBy:App.user.name, cancelReason:reason});
+      sale.statusHistory = [...(sale.statusHistory || []), {status:'cancelled', at:sale.cancelledAt, by:App.user.name}];
       s('sales').put(sale);
     });
   },

@@ -1,8 +1,9 @@
 'use strict';
 Views.dashboard = async function (root) {
   const today = dayKey();
-  const [sales, products, day] = await Promise.all([DB.all('sales'), Products.list(), DB.get('days', today)]);
-  const r = Reports.summary(sales, [], [today, today]);
+  const [sales, products, day, refunds] = await Promise.all([DB.all('sales'), Products.list(), DB.get('days', today), DB.all('refunds')]);
+  const r = Reports.summary(sales, [], [today, today], refunds);
+  const open = sales.filter(s => ['pending','preparing','served'].includes(Orders.statusOf(s))).length;
   const recent = [...sales].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
   const pending = sales.filter(s => s.status === 'pending').length;
   const list = items => `<div class="panel">${items.map(p => `<div class="line"><span class="grow">${esc(p.name)}</span>
@@ -17,7 +18,9 @@ Views.dashboard = async function (root) {
       <br>Normal opening 4:00 AM · target closing 12:00 PM</span></span><button data-act="hours">Record</button></div>
     <div class="stats">${Reports.stat('Total sales', peso(r.total))}${Reports.stat('Transactions', r.count)}
       ${Reports.stat('Cash', peso(r.methods.Cash))}${Reports.stat('GCash', peso(r.methods.GCash))}
-      ${Reports.stat('GoTyme', peso(r.methods.GoTyme))}${Reports.stat('Other', peso(r.methods.Other))}</div>
+      ${Reports.stat('GoTyme', peso(r.methods.GoTyme))}${Reports.stat('Other', peso(r.methods.Other))}
+      ${r.refunded ? Reports.stat('Refunds', peso(r.refunded)) + Reports.stat('Net sales', peso(r.netSales)) : ''}</div>
+    ${open ? `<p class="warn">${open} order(s) not completed yet. Check them in History.</p>` : ''}
     ${pending ? `<p class="warn">${pending} pending payment(s). Check them in History.</p>` : ''}
     <h3>Low stock</h3>${list(products.filter(Products.isLow))}
     <h3>Out of stock</h3>${list(products.filter(Products.isOut))}

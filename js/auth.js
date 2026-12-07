@@ -34,7 +34,7 @@ const Auth = {
       if (d.get('next') === d.get('current')) throw new Error('Choose a different new password.');
       const fresh = await Auth.makeUser(user.name, d.get('next'), user.role);
       App.user = {...user, salt:fresh.salt, hash:fresh.hash};
-      await DB.put('users', App.user);
+      await DB.tx(['users','activity'], s => { s('users').put(App.user); Activity.add(s, 'Password changed', ''); });
       toast('Password changed.');
     }});
   },
@@ -63,7 +63,9 @@ const Auth = {
     App.user = user && user.active && !Auth.isIdle() ? user : null;
   },
   start(user) { App.user = user; sessionStorage.setItem('userId', user.id); Auth.touch(); App.go('dashboard'); },
-  logout() {
+  /* Also used as a click handler, so only a string counts as the reason */
+  logout(reason) {
+    if (App.user) Activity.record(typeof reason === 'string' ? reason : 'Logged out');
     App.user = null;
     sessionStorage.removeItem('userId');
     if ($('dlg').open) $('dlg').close();
@@ -77,7 +79,7 @@ const Auth = {
     const check = () => {
       if (!App.user) return;
       if (!Auth.isIdle()) return Auth.touch();
-      Auth.logout();
+      Auth.logout('Logged out (idle)');
       toast('Logged out after 10 minutes of no activity.');
     };
     ['pointerdown','keydown'].forEach(type => document.addEventListener(type, check, true));
@@ -123,9 +125,12 @@ const Auth = {
           user = users.find(u => u.name.toLowerCase() === data.user.trim().toLowerCase());
           if (!user || await Auth.hash(data.password, user.salt) !== user.hash) {
             Auth.failed();
+            /* Only whether the name exists is logged: a mistyped password must never be saved */
+            await Activity.record('Failed login', user ? `Wrong password for ${user.name}` : 'Unknown username', user);
             throw new Error('Wrong username or password.');
           }
           localStorage.removeItem('failedTries');
+          await Activity.record('Logged in', '', user);
         }
         Auth.start(user);
       } catch (error) { form.querySelector('.error').textContent = error.message; }
@@ -151,7 +156,8 @@ Views.users = async function (root) {
         const d = Object.fromEntries(new FormData(form));
         checkName(d.name);
         if ((await DB.all('users')).filter(u => u.active).length >= Auth.MAX_ACTIVE) throw new Error(`Only ${Auth.MAX_ACTIVE} accounts can log in.`);
-        await DB.put('users', await Auth.makeUser(d.name, d.password, d.role));
+        const created = await Auth.makeUser(d.name, d.password, d.role);
+        await DB.tx(['users','activity'], s => { s('users').put(created); Activity.add(s, 'User added', `${created.name} (${created.role})`); });
         App.render();
       }}),
     edit: ({id}) => {
@@ -173,7 +179,12 @@ Views.users = async function (root) {
           }
           if (!users.some(u => { const v = u.id === next.id ? next : u; return v.active && v.role === 'admin'; }))
             throw new Error('At least one active Admin is required.');
-          await DB.put('users', next);
+          const changes = [name !== user.name && `renamed from ${user.name}`, next.role !== user.role && `role ${user.role} to ${next.role}`,
+            next.active !== user.active && (next.active ? 'can log in' : 'cannot log in'), password && 'password reset'].filter(Boolean);
+          await DB.tx(['users','activity'], s => {
+            s('users').put(next);
+            if (changes.length) Activity.add(s, 'User edited', `${name}: ${changes.join(', ')}`);
+          });
           if (next.id === App.user.id) App.user = next;
           App.render();
         }});

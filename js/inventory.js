@@ -1,6 +1,6 @@
 'use strict';
 const Inventory = {
-  LABELS: {initial:'Initial stock', manual:'Manual update', sale:'Sale', cancel:'Cancelled sale', personal:'Personal consumption'},
+  LABELS: {initial:'Initial stock', manual:'Manual update', sale:'Sale', cancel:'Cancelled sale', refund:'Refunded items returned', personal:'Personal consumption'},
   log: (product, type, before, after, note, qty = null) => ({id:newId('log'), date:new Date().toISOString(),
     productId:product.id, name:product.name, type, before, after, qty, note, userId:App.user.id, user:App.user.name}),
 
@@ -21,12 +21,16 @@ const Inventory = {
   },
 
   async consume(productId, qty, note) {
-    await DB.tx(['products','logs'], s => Inventory.move(s, [{productId, qty}], -1, 'personal', note));
+    await DB.tx(['products','logs','activity'], async s => {
+      const p = await DB.req(s('products').get(productId));
+      await Inventory.move(s, [{productId, qty}], -1, 'personal', note);
+      Activity.add(s, 'Inventory adjusted', `${p.name}: personal consumption of ${qty}${note ? ` (${note})` : ''}`);
+    });
   },
 
   async setStock(productId, stock, note) {
     Auth.requireAdmin();
-    await DB.tx(['products','logs'], async s => {
+    await DB.tx(['products','logs','activity'], async s => {
       const p = await DB.req(s('products').get(productId));
       if (!p) throw new Error('This product no longer exists.');
       const before = p.stock;
@@ -34,6 +38,7 @@ const Inventory = {
       p.stock = stock;
       s('products').put(p);
       s('logs').add(Inventory.log(p, 'manual', before, stock, note));
+      Activity.add(s, 'Inventory adjusted', `${p.name}: stock ${before ?? 'not tracked'} to ${stock}${note ? ` (${note})` : ''}`);
     });
   }
 };

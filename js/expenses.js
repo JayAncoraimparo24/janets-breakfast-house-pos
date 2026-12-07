@@ -1,5 +1,7 @@
 'use strict';
 const EXPENSE_CATEGORIES = ['Rice','Eggs','Cooking oil','Food supplies','Packaging materials','Other'];
+/* Cash expenses come out of the cash drawer at closing. Older records have no source and count as cash. */
+const EXPENSE_SOURCES = ['Cash','Other'];
 
 Views.expenses = async function (root) {
   Auth.requireAdmin();
@@ -19,6 +21,7 @@ Views.expenses = async function (root) {
     const form = modal(expense ? 'Edit expense' : 'Add expense',
       choices('Category', 'category', EXPENSE_CATEGORIES, expense?.category) +
       field('Amount (₱)', 'amount', expense ? (expense.amount / 100).toFixed(2) : '', 'type="number" step="0.01" min="0" inputmode="decimal"') +
+      choices('Paid from', 'source', EXPENSE_SOURCES, expense?.source || 'Cash') +
       field('Date', 'date', expense?.date || today, 'type="date"') + field('Note (optional)', 'note', expense?.note || '', 'maxlength="100"') +
       (expense ? '<button type="button" class="danger" data-delete>Delete expense</button>' : ''),
       {onSubmit: async f => {
@@ -27,14 +30,23 @@ Views.expenses = async function (root) {
         if (!amount) throw new Error('Amount must be more than zero.');
         if (!/^\d{4}-\d{2}-\d{2}$/.test(d.get('date'))) throw new Error('Enter a valid date.');
         if (amount > 100000000) throw new Error('That amount looks too large. Check it.');
-        await DB.put('expenses', {id:expense?.id || newId('e'), category:d.get('category'), amount, date:d.get('date'),
-          note:d.get('note').trim(), userId:App.user.id, user:App.user.name});
+        if (!EXPENSE_SOURCES.includes(d.get('source'))) throw new Error('Choose where the money came from.');
+        const saved = {id:expense?.id || newId('e'), category:d.get('category'), amount, date:d.get('date'), source:d.get('source'),
+          note:d.get('note').trim(), userId:App.user.id, user:App.user.name};
+        await DB.tx(['expenses','activity'], s => {
+          s('expenses').put(saved);
+          Activity.add(s, expense ? 'Expense edited' : 'Expense added',
+            `${saved.category} ${peso(saved.amount)} on ${saved.date}${expense ? ` (was ${expense.category} ${peso(expense.amount)} on ${expense.date})` : ''}`);
+        });
         App.render();
       }});
     const del = form.querySelector('[data-delete]');
     if (del) del.onclick = async () => {
       if (!confirm('Delete this expense permanently?')) return;
-      await DB.remove('expenses', expense.id);
+      await DB.tx(['expenses','activity'], s => {
+        s('expenses').delete(expense.id);
+        Activity.add(s, 'Expense deleted', `${expense.category} ${peso(expense.amount)} on ${expense.date}`);
+      });
       $('dlg').close();
       App.render();
     };

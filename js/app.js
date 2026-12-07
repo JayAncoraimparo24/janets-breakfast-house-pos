@@ -1,7 +1,7 @@
 'use strict';
 const NAV = [['dashboard','home','Dashboard'], ['pos','cart','POS'], ['history','receipt','History'], ['more','menu','More']];
-const MORE = [['products','Products',true,'box'], ['inventory','Inventory',false,'clipboard'], ['expenses','Expenses',true,'wallet'],
-  ['reports','Sales reports',true,'chart'], ['users','Users',true,'users'], ['settings','Settings & backup',true,'settings']];
+const MORE = [['products','Products',true,'box'], ['inventory','Inventory',false,'clipboard'], ['closing','Cash closing',false,'banknote'],['expenses','Expenses',true,'wallet'],
+  ['reports','Sales reports',true,'chart'], ['users','Users',true,'users'], ['activity','Activity log',true,'history'], ['settings','Settings & backup',true,'settings']];
 
 Views.more = function (root) {
   root.innerHTML = `<h2>More</h2><div class="panel">${MORE.filter(([, , adminOnly]) => !adminOnly || Auth.isAdmin())
