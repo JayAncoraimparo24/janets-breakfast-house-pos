@@ -83,6 +83,6 @@ Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html
 - Basic na proteksyon lang ang login dahil nasa browser ang lahat.
 - Para ma-install sa phone, kailangang i-host sa HTTPS.
 - Ang cost ay buong centavos kada unit; kung mas maliit sa 1 centavo kada unit, ilagay ang cost sa mas malaking unit (hal. kada kg).
-- Ang service worker at pag-install ay nasubukan sa totoong Chrome sa laptop, pero hindi pa sa phone; ang offline na pagbebenta ay hindi pa nasusubukan nang buo (tingnan ang `docs/PHASE6A-TESTING.md`). Network-first ang service worker, kaya ang offline na kopya ay ang huling na-load habang online.
+- Ang service worker at pag-install ay nasubukan sa totoong Chrome sa laptop at (ayon sa user) sa phone; ang offline na pagbebenta ay hindi pa nasusubukan nang buo (tingnan ang `docs/PHASE6A-TESTING.md`). Network-first ang service worker, kaya ang offline na kopya ay ang huling na-load habang online.
 - Ang layout at accessibility ay sinuri sa isang emulated na browser (375, 768, 1024 at 1440px) at sa sariling script. Hindi pa ito nasusubukan sa totoong phone o tablet, sa screen reader (NVDA, VoiceOver, TalkBack), o sa Lighthouse o axe.
 - Para sa cloud sync sa hinaharap: dumadaan ang data sa `js/database.js`.

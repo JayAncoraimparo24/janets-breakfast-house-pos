@@ -1,6 +1,6 @@
 # Phase 6A: manual na pagsubok (Windows laptop at Android phone)
 
-Layunin: patunayan sa totoong Chrome na gumagana ang service worker at ang pag-install. Nasubukan na ang laptop (tingnan ang D); hindi pa ang phone.
+Layunin: patunayan sa totoong Chrome na gumagana ang service worker at ang pag-install. Nasubukan na ang laptop at phone (tingnan ang D).
 Isulat ang resulta sa talahanayan sa dulo (PASS o FAIL at ang eksaktong mensahe).
 
 **Bago magsimula:** kung may totoong data ng shop sa laptop, mag-backup muna (More > Settings & backup > Download backup).
@@ -28,7 +28,7 @@ Huwag maglagay ng totoong benta sa phone habang nagte-test: hiwalay ang data ng 
 Tandaan: sa `localhost` na naka-forward, maaaring **shortcut** lang at hindi buong install ang gawin ng Android. Para sa kumpletong pagsubok ng install, kailangan ang pampublikong HTTPS na preview (C).
 
 ## C. HTTPS preview (nagawa na)
-Na-upload sa Cloudflare (drag and drop, hindi konektado sa GitHub): `https://blue-term-84b1.sugayvheejay189.workers.dev`. Kailangang i-upload ulit pagkatapos ng bawat pagbabago. Dahil inililipat ng Cloudflare ang `/index.html` sa `/`, ang `start_url` at mga shortcut ay `./` na. Ang offline na pagbukas doon ay hindi pa nasusubukan.
+Na-upload sa Cloudflare (drag and drop, hindi konektado sa GitHub): `https://blue-term-84b1.sugayvheejay189.workers.dev`. Kailangang i-upload ulit pagkatapos ng bawat pagbabago. Dahil inililipat ng Cloudflare ang `/index.html` sa `/`, ang `start_url` at mga shortcut ay `./` na. Ang offline na pagbukas sa phone ay gumana ayon sa user (B8).
 
 Ang orihinal na paalala:
 **Huwag gamitin ang GitHub Pages ng ibang repo para sa preview.** Pareho ang origin (`jayancoraimparo24.github.io`) ng live site, kaya magkakabahagi sila ng IndexedDB (`janets-pos`) at cache. Puwedeng magalaw ng preview ang data ng live site.
@@ -49,5 +49,6 @@ Laptop: Windows 10, Chrome, `http://localhost:5500` (read-only na test server, h
 | A7 | Bumubukas kahit sarado ang server | PASS (sabi ng user) | Walang screenshot. Una itong naiulat na "Hindi bumukas"; hindi natukoy ang dahilan |
 | B4 | Bumubukas sa phone | PASS (sabi ng user) | Sa HTTPS preview, hindi USB. Walang screenshot |
 | B5 | Service worker activated (phone) | HINDI PA NASUBUKAN | |
-| B6 | Install o Add to Home screen (alin) | HINDI PA NASUBUKAN | |
-| B7 | Standalone, notch, icon, POS, History | HINDI PA NASUBUKAN | |
+| B6 | Install o Add to Home screen (alin) | PASS (sabi ng user) | Hindi naitala kung alin ang lumabas |
+| B7 | Standalone, POS, History | PASS (sabi ng user) | Walang screenshot. Hindi partikular na nasuri ang notch at hugis ng icon |
+| B8 | Bumubukas sa phone kahit airplane mode | PASS (sabi ng user) | Walang screenshot |
