@@ -96,6 +96,54 @@ async function main() {
   const newest = History.filter(all.sales, all.refunds, {order:'newest'}), oldest = History.filter(all.sales, all.refunds, {order:'oldest'});
   check(newest[0].date >= newest[newest.length - 1].date && oldest[0].date <= oldest[oldest.length - 1].date, 'sort newest and oldest');
 
+  /* Phase 5A: more filters, date presets and the money summary */
+  const hs = (o = {}) => makeSale({orderType:'dine-in', items:[{productId:'p01', name:'Egg', qty:1, price:o.total || 1000}], ...o});
+  const hPaid = hs({id:'h1', date:'2032-05-10T09:00:00', paidAt:'2032-05-10T09:00:00', total:10000, method:'Cash', cashier:'Ana', status:'paid', number:'H-1'});
+  const hPaid2 = hs({id:'h2', date:'2032-05-11T09:00:00', paidAt:'2032-05-11T09:00:00', total:6000, method:'GCash', cashier:'Ben', status:'paid', orderType:'takeout', reference:'REF99', number:'H-2'});
+  const hPend = hs({id:'h3', date:'2032-05-11T10:00:00', paidAt:undefined, total:4000, method:'GCash', cashier:'Ana', status:'pending', number:'H-3'});
+  const hCanc = hs({id:'h4', date:'2032-05-11T11:00:00', paidAt:undefined, total:9000, method:'Cash', cashier:'Ben', status:'cancelled', orderStatus:'cancelled', number:'H-4'});
+  const hSales = [hPaid, hPaid2, hPend, hCanc];
+  const hRef = [{id:'hr1', saleId:'h1', amount:2500, date:'2032-05-12T09:00:00', items:[]}, {id:'hr2', saleId:'h2', amount:6000, date:'2032-05-12T09:00:00', items:[]}];
+  const hf = o => History.filter(hSales, hRef, o).map(s => s.id).sort();
+  same(hf({pay:'paid'}), ['h1', 'h2'], 'filter by payment status paid');
+  same(hf({pay:'pending'}), ['h3'], 'filter by payment status pending');
+  same(hf({pay:'cancelled'}), ['h4'], 'filter by payment status cancelled');
+  same(hf({orderType:'takeout'}), ['h2'], 'filter by order type');
+  same(hf({text:'ref99'}), ['h2'], 'search by reference');
+  same(hf({text:'ben'}), ['h2', 'h4'], 'search by cashier');
+  same(hf({pay:'paid', cashier:'Ana', method:'Cash'}), ['h1'], 'filters combine');
+  same(hf({from:'2032-05-11', to:'2032-05-11'}), ['h2', 'h3', 'h4'], 'date range is inclusive on both ends');
+  same(hf({from:'2032-05-12'}), [], 'nothing after the last day');
+  const late = {...hPend, id:'h5', date:'2032-05-01T09:00:00', paidAt:'2032-05-20T09:00:00', status:'paid'};
+  same(History.filter([late], [], {from:'2032-05-05', to:'2032-05-15'}).length, 0, 'sale ordered before and paid after the range is not in it');
+  same(History.filter([late], [], {from:'2032-05-20', to:'2032-05-20'}).length, 1, 'sale is found by the day it was paid');
+  same(History.presetRange('today', new Date('2032-05-12T12:00:00')), ['2032-05-12', '2032-05-12'], 'preset today');
+  same(History.presetRange('yesterday', new Date('2032-05-01T12:00:00')), ['2032-04-30', '2032-04-30'], 'preset yesterday crosses the month');
+  same(History.presetRange('week', new Date('2032-05-12T12:00:00')), ['2032-05-10', '2032-05-16'], 'preset week starts Monday');
+  same(History.presetRange('month', new Date('2032-05-12T12:00:00')), ['2032-05-01', '2032-05-31'], 'preset month');
+  same(History.presetRange('all'), ['', ''], 'preset all dates clears the range');
+  const hsum = History.summary(hSales, hRef);
+  same([hsum.paid, hsum.pending, hsum.cancelledCount, hsum.refunded, hsum.net], [16000, 4000, 1, 8500, 7500], 'summary keeps paid, pending, cancelled and refunds apart');
+  same([hsum.paidCount, hsum.pendingCount, hsum.refundedCount, hsum.count], [2, 1, 2, 4], 'summary counts');
+  same(History.summary([hCanc, hPend], hRef).net, 0, 'cancelled and pending sales add nothing to net sales');
+  same(History.summary([hPaid2], hRef).net, 0, 'a fully refunded sale nets to zero, not below');
+  same(History.summary([], []).net, 0, 'summary of nothing');
+
+  /* Phase 5C: dialog accessibility and empty states */
+  const opener = document.createElement('button');
+  document.body.append(opener); opener.focus();
+  modal('Accessible title', '<input name="x" aria-label="x">', {onSubmit: async () => {}});
+  const dlgBox2 = $('dlg');
+  same([dlgBox2.getAttribute('aria-labelledby'), document.getElementById('dlgTitle')?.textContent], ['dlgTitle', 'Accessible title'], 'dialog is labelled by its title');
+  check(dlgBox2.open && dlgBox2.contains(document.activeElement), 'focus moves into the dialog when it opens');
+  modal('Second dialog', '', {});
+  dlgBox2.close();
+  await new Promise(r => setTimeout(r, 60));
+  check(document.activeElement === opener, 'focus returns to the button that opened the dialog');
+  opener.remove();
+  check(Receipts.rows([], []).includes('class="empty"') && Receipts.rows([], []).includes('No transactions found'), 'empty history says what to do');
+  check(!!ICONS.down, 'icons still load');
+
   /* G. Cash closing */
   const day = '2031-03-05', at = day + 'T09:00:00';
   const iso = new Date(at).toISOString();

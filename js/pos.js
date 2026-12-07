@@ -24,7 +24,7 @@ Views.pos = async function (root) {
   root.innerHTML = `<div class="pos"><section><input type="search" placeholder="Search product" aria-label="Search product" value="${esc(POS.search)}">
     <div class="row" data-cats style="margin:10px 0"></div><div class="grid" data-grid></div></section>
     <aside data-order><h3>Current order</h3><div class="panel" data-cart></div></aside></div>
-    <button class="primary orderbar" data-act="showOrder" hidden></button>`;
+    <button class="primary orderbar" data-act="showOrder" hidden></button><p class="sr" role="status" aria-live="polite" data-live></p>`;
   const $q = selector => root.querySelector(selector);
 
   function drawGrid() {
@@ -33,7 +33,7 @@ Views.pos = async function (root) {
       `<button data-act="category" data-id="${esc(c)}" class="${c === POS.category ? 'on' : ''}">${esc(c)}</button>`).join('') : '';
     $q('[data-grid]').innerHTML = products
       .filter(p => (POS.category === 'All' || p.category === POS.category) && p.name.toLowerCase().includes(term))
-      .map(p => Products.card(p, images.get(p.id), 'add', !Products.canSell(p))).join('') || '<span class="muted">No products found.</span>';
+      .map(p => Products.card(p, images.get(p.id), 'add', !Products.canSell(p))).join('') || '<span class="empty">No products found.</span>';
   }
 
   /* Prices always come from the database, never from the saved cart */
@@ -47,7 +47,9 @@ Views.pos = async function (root) {
     const bar = $q('.orderbar'), count = items.reduce((n, x) => n + x.qty, 0);
     bar.hidden = !count;
     bar.innerHTML = `<span>View order (${count})</span><strong>${peso(total(items))}</strong>`;
-    $q('[data-cart]').innerHTML = !items.length ? '<span class="muted">Tap a product to add it.</span>' :
+    /* Said aloud by screen readers whenever the order changes */
+    $q("[data-live]").textContent = count ? `Order: ${count} ${count === 1 ? "item" : "items"}, total ${peso(total(items))}` : "Order is empty";
+    $q('[data-cart]').innerHTML = !items.length ? '<span class="empty">Your order is empty.<br><span class="muted">Tap a product to add it.</span></span>' :
       items.map(x => `<div class="line"><span class="grow">${esc(x.p.name)}<br><span class="muted">${peso((x.p.price || 0) * x.qty)}</span>
         <span class="bad">${problem(x)}</span></span>
         <button data-act="less" data-id="${esc(x.p.id)}" aria-label="Less">${icon('minus')}</button><b>${x.qty}</b>

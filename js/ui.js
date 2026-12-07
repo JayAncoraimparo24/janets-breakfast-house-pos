@@ -88,6 +88,10 @@ function modal(title, body, {submit = 'Save', onSubmit, onOpen} = {}) {
       ${onSubmit ? `<button class="primary" data-submit>${esc(submit)}</button>` : ''}
     </div></form>`;
   const form = dlg.firstElementChild;
+  /* Screen readers read the title when the dialog opens; focus goes back to what opened it when it closes */
+  form.querySelector('strong').id = 'dlgTitle';
+  dlg.setAttribute('aria-labelledby', 'dlgTitle');
+  if (!dlg.open) dlg.$opener = document.activeElement;
   form.querySelector('[data-close]').onclick = () => dlg.close();
   form.onsubmit = async event => {
     event.preventDefault();
@@ -202,3 +206,11 @@ addEventListener('scroll', drawScrollBtn, {passive:true});
 addEventListener('resize', drawScrollBtn);
 new MutationObserver(() => { addIcons(); drawScrollBtn(); }).observe($('view'), {childList:true, subtree:true});
 new MutationObserver(addIcons).observe($('dlg'), {childList:true, subtree:true});
+
+/* When a dialog closes, focus goes back to the button that opened it (unless another dialog replaced it) */
+$('dlg').addEventListener('close', () => {
+  const dlg = $('dlg'), opener = dlg.$opener;
+  if (dlg.open) return;
+  dlg.$opener = null;
+  if (opener?.isConnected && opener !== document.body) opener.focus({preventScroll:true});
+});

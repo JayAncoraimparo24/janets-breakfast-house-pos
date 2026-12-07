@@ -98,6 +98,6 @@ const Receipts = {
     <span class="grow">${esc(s.items.map(i => `${i.qty}× ${i.name}`).join(', '))}
     <br><span class="muted">${esc(when(s.date))} · ${esc(s.cashier)} · ${esc(s.method)} · ${esc(s.orderType)}</span>
     <br><span class="muted">${esc(Orders.numberOf(s))} · ${esc(Orders.LABELS[status])}${info.status !== 'none' ? ' · ' + esc(Refunds.LABELS[info.status]) : ''}</span></span>
-    <span><strong>${peso(s.total)}</strong><br><span class="${s.status === 'paid' ? 'muted' : s.status === 'pending' ? 'warn' : 'bad'}">${esc(s.status)}</span></span></button>`;
-  }).join('') || '<span class="muted">No transactions.</span>'
+    <span><strong>${peso(s.total)}</strong><br><span class="badge ${esc(s.status)}">${esc(s.status)}</span></span></button>`;
+  }).join('') || '<span class="empty">No transactions found.<br><span class="muted">Try a different date or clear the filters.</span></span>'
 };

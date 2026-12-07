@@ -7,7 +7,7 @@ Views.dashboard = async function (root) {
   const recent = [...sales].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
   const pending = sales.filter(s => s.status === 'pending').length;
   const list = items => `<div class="panel">${items.map(p => `<div class="line"><span class="grow">${esc(p.name)}</span>
-    <span class="muted">${esc(Products.status(p))}</span></div>`).join('') || '<span class="muted">None.</span>'}</div>`;
+    <span class="muted">${esc(Products.status(p))}</span></div>`).join('') || '<span class="empty">Nothing to show.</span>'}</div>`;
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';

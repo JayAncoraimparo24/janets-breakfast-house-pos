@@ -30,18 +30,22 @@ App.render = async function () {
   App.route = Object.hasOwn(Views, route) ? route : 'dashboard';
   $('who').textContent = `${shortName(App.user.name)} (${App.user.role})`;
   const active = NAV.some(n => n[0] === App.route) ? App.route : 'more';
-  $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.route === active));
+  $('nav').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.route === active); b.toggleAttribute('aria-current', b.dataset.route === active); if (b.dataset.route === active) b.setAttribute('aria-current', 'page'); });
   /* Animate only when moving to another screen, not on every refresh of it */
   root.classList.remove('enter');
-  if (App.shown !== App.route) { void root.offsetWidth; root.classList.add('enter'); }
+  const moved = App.shown !== App.route;
+  if (moved) { void root.offsetWidth; root.classList.add('enter'); root.innerHTML = '<p class="empty" role="status">Loading...</p>'; }
   App.shown = App.route;
   try { await Views[App.route](root); }
   catch (error) { root.innerHTML = `<div class="panel bad">${esc(error.message)}</div>`; }
+  /* Keyboard and screen reader users start at the top of the new screen */
+  if (moved) root.focus({preventScroll:true});
 };
 
 (async function start() {
   $('logoutBtn').innerHTML = icon('logout');
   $('logoutBtn').onclick = Auth.logout;
+  document.querySelector('.skip').onclick = e => { e.preventDefault(); $('view').focus(); };
   $('nav').innerHTML = NAV.map(([route, name, label]) => `<button data-route="${route}">${icon(name)}${label}</button>`).join('');
   $('nav').onclick = e => { const b = e.target.closest('button'); if (b) App.go(b.dataset.route); };
   window.onhashchange = () => { if ($('dlg').open) $('dlg').close(); window.scrollTo(0, 0); App.render(); };

@@ -47,6 +47,29 @@ Ang backup file ay version 7; tinatanggap pa rin ang version 2 hanggang 6. Sinus
 ### Tapat na limitasyon ng seguridad sa browser
 Lahat ng data ay nasa browser ng device na ito. Ang taong may DevTools o pisikal na access ay puwedeng basahin o baguhin ang data, burahin ang lockout, o palabasing Admin siya. Ang lockout, Admin-only at idle logout ay proteksyon laban sa aksidente at casual na paggamit, hindi laban sa taong teknikal. Ang tunay na proteksyon ay ang lock ng device, ang naka-password na backup, ang HTTPS at ang pag-iingat sa pisikal na access.
 
+## Itsura, layout at accessibility (Phase 5)
+- **Layout ayon sa laki ng screen**:
+  - Phone (hanggang 767px): floating bottom menu, 2 column ng produkto, at "View order" na button.
+  - Tablet (768 hanggang 1023px): mas malapad na bottom menu; ang produkto at ang order ay magkatabi.
+  - Laptop (1024px pataas): menu sa kaliwa, mas malapad ang content, at mas malapad ang mga dialog.
+  - Light at dark ay parehong gumagana.
+- **Transactions (History)**:
+  - Mga quick date button (Today, Yesterday, This week, This month, All dates) at petsa na From/To.
+  - Search sa numero, produkto, cashier at reference.
+  - Mga filter: payment status, order status, order type, method, cashier at refund. May Clear filters at bilang ng resulta.
+  - Naaalala ang mga filter habang bukas ang app.
+  - Ang sale ay kasama sa petsang pinili kapag ang araw ng order **o** ang araw ng bayad ay nasa loob ng range.
+- **Summary ng History** (para sa mga transaksyong nakikita ayon sa filter):
+  - Paid, Pending, Cancelled (bilang lang; hindi kasama sa benta), Refunded at Net sales (Paid minus Refunded).
+  - Bawat sale ay nasa isang grupo lang, kaya walang double-count.
+  - **Hindi ito laging kapareho ng Sales reports.** Ang History ay iniuugnay ang refund sa sale na nasa listahan; ang Reports ay ayon sa araw na ibinalik ang pera.
+- **Accessibility**:
+  - May "Skip to content" at aria-live para sa kabuuan ng order at sa bilang ng resulta ng filter.
+  - Ang mga dialog ay may pamagat na nababasa ng screen reader, at bumabalik ang focus sa button na nagbukas nito.
+  - Malinaw ang focus ring, at ang mga button at input ay hindi bababa sa 44px ang taas.
+  - Sinuri ang kulay ng teksto sa light at dark (hindi bababa sa 4.5:1).
+  - Ang mga walang laman na listahan ay may malinaw na mensahe, at may "Loading..." sa paglipat ng screen.
+
 ## Pagsubok
 Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html`. Gumagamit ito ng sariling test database, kaya hindi ginagalaw ang data ng shop.
 
@@ -55,5 +78,6 @@ Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html
 - Basic na proteksyon lang ang login dahil nasa browser ang lahat.
 - Para ma-install sa phone, kailangang i-host sa HTTPS.
 - Ang cost ay buong centavos kada unit; kung mas maliit sa 1 centavo kada unit, ilagay ang cost sa mas malaking unit (hal. kada kg).
-- Ang offline mode (service worker) ay hindi pa nasusubukan sa totoong Chrome.
+- Ang offline mode (service worker) ay hindi pa nasusubukan sa totoong Chrome. Dahil dito, ang offline na kopya ng app ay maaaring luma pa kaysa sa mga pagbabago sa itsura ng Phase 5 hanggang maayos ito sa Phase 6.
+- Ang layout at accessibility ay sinuri sa isang emulated na browser (375, 768, 1024 at 1440px) at sa sariling script. Hindi pa ito nasusubukan sa totoong phone o tablet, sa screen reader (NVDA, VoiceOver, TalkBack), o sa Lighthouse o axe.
 - Para sa cloud sync sa hinaharap: dumadaan ang data sa `js/database.js`.

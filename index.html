@@ -12,14 +12,15 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+  <a class="skip" href="#view">Skip to content</a>
   <header id="topbar" hidden>
     <h1>J's Kitchen</h1>
     <span id="who" class="muted"></span>
     <button id="themeBtn" type="button"></button>
     <button id="logoutBtn" aria-label="Log out"></button>
   </header>
-  <main id="view"></main>
-  <nav id="nav" hidden></nav>
+  <main id="view" tabindex="-1"></main>
+  <nav id="nav" aria-label="Main menu" hidden></nav>
   <dialog id="dlg"></dialog>
   <div id="toast" role="status"></div>
   <div id="printArea"></div>
