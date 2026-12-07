@@ -27,7 +27,10 @@ Huwag maglagay ng totoong benta sa phone habang nagte-test: hiwalay ang data ng 
 
 Tandaan: sa `localhost` na naka-forward, maaaring **shortcut** lang at hindi buong install ang gawin ng Android. Para sa kumpletong pagsubok ng install, kailangan ang pampublikong HTTPS na preview (C).
 
-## C. HTTPS preview (hindi pa ginagawa, kailangan ng approval)
+## C. HTTPS preview (nagawa na)
+Na-upload sa Cloudflare (drag and drop, hindi konektado sa GitHub): `https://blue-term-84b1.sugayvheejay189.workers.dev`. Kailangang i-upload ulit pagkatapos ng bawat pagbabago. Dahil inililipat ng Cloudflare ang `/index.html` sa `/`, ang `start_url` at mga shortcut ay `./` na. Ang offline na pagbukas doon ay hindi pa nasusubukan.
+
+Ang orihinal na paalala:
 **Huwag gamitin ang GitHub Pages ng ibang repo para sa preview.** Pareho ang origin (`jayancoraimparo24.github.io`) ng live site, kaya magkakabahagi sila ng IndexedDB (`janets-pos`) at cache. Puwedeng magalaw ng preview ang data ng live site.
 
 Kailangan ng **ibang domain**. Rekomendasyon: Cloudflare Pages na nakakonekta sa branch na `feature/full-pos-system` (may sariling `*.pages.dev` na address; i-verify ang kasalukuyang free plan). Walang build step; ang root ng repo ang output. Kailangan ang account mo at ang pag-push ng branch. Pampubliko ang address, pero walang data ng shop sa code.
@@ -44,7 +47,7 @@ Laptop: Windows 10, Chrome, `http://localhost:5500` (read-only na test server, h
 | A5b | "Install app" button sa More | HINDI PA NASUBUKAN | |
 | A6 | Standalone at shortcuts | PASS | Screenshot: sariling window, "Transactions" at "New sale" (kahit dumaan sa login). Hindi nasuri ang tekstong "Running as an installed app" |
 | A7 | Bumubukas kahit sarado ang server | PASS (sabi ng user) | Walang screenshot. Una itong naiulat na "Hindi bumukas"; hindi natukoy ang dahilan |
-| B4 | Bumubukas sa phone | HINDI PA NASUBUKAN | |
+| B4 | Bumubukas sa phone | PASS (sabi ng user) | Sa HTTPS preview, hindi USB. Walang screenshot |
 | B5 | Service worker activated (phone) | HINDI PA NASUBUKAN | |
 | B6 | Install o Add to Home screen (alin) | HINDI PA NASUBUKAN | |
 | B7 | Standalone, notch, icon, POS, History | HINDI PA NASUBUKAN | |
