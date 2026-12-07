@@ -60,8 +60,14 @@ const DB = {
           });
         }
       };
-      request.onblocked = () => reject(new Error('Close other tabs of this app, then reload.'));
+      request.onblocked = () => reject(DB.friendly('Close other tabs of this app, then reload.'));
       request.onsuccess = () => {
+        /* Make sure the database has everything this version needs before it is used */
+        const missing = DB.missing(request.result);
+        if (missing.length) {
+          request.result.close();
+          return reject(DB.friendly(`The data on this device is incomplete (missing: ${missing.join(', ')}). Reload the page. If this stays, restore a backup.`));
+        }
         DB.db = request.result;
         /* Another tab is upgrading the database: release it and reload, or later saves would fail */
         DB.db.onversionchange = () => {
@@ -71,8 +77,28 @@ const DB = {
         };
         resolve();
       };
-      request.onerror = () => reject(request.error);
+      request.onerror = () => {
+        const error = request.error;
+        /* Opened by an older copy of the app after a newer one already upgraded the data: nothing was changed */
+        if (error?.name === 'VersionError') return reject(DB.friendly('This device already has newer data than this copy of the app understands. Reload the page to get the latest version. Nothing was changed.'));
+        /* The upgrade failed part way. The browser undoes it, so the old data is exactly as it was. */
+        if (error?.name === 'AbortError' || error?.name === 'ConstraintError')
+          return reject(DB.friendly(`The data update could not be completed, so it was cancelled. Your existing data was not changed. (${error.message || error.name})`));
+        reject(error);
+      };
     });
+  },
+
+  /* An error that is already written for the person using the app, so the start screen shows it as it is */
+  friendly(message) { return Object.assign(new Error(message), {friendly:true}); },
+
+  /* What is missing from an opened database: stores, and the indexes that keep numbers and names unique */
+  missing(db) {
+    const lost = DB.stores.filter(name => !db.objectStoreNames.contains(name));
+    if (lost.length) return lost;
+    const needs = [['sales','number'], ['ingredients','nameKey'], ['recipes','ingredientIds']];
+    const t = db.transaction(needs.map(([store]) => store));
+    return needs.filter(([store, index]) => !t.objectStore(store).indexNames.contains(index)).map(([store, index]) => `${store}.${index}`);
   },
 
   req(request) {

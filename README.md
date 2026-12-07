@@ -17,7 +17,7 @@ users, products, images, qrCodes, sales, logs, expenses, days, proofs, activity,
 - `closings`: daily cash closing (More > Cash closing).
 - Order status (Pending, Preparing, Served, Completed, Cancelled) ay hiwalay sa payment status ng sale.
 - Reports > Export: CSV at PDF para sa sales, expenses, inventory at refunds.
-Ang backup file ay version 6; tinatanggap pa rin ang version 2 hanggang 5. Sinusuri muna ang buong file bago palitan ang data, kaya hindi nasisira ang kasalukuyang data ng maling backup.
+Ang backup file ay version 7; tinatanggap pa rin ang version 2 hanggang 6. Sinusuri muna ang buong file bago palitan ang data, kaya hindi nasisira ang kasalukuyang data ng maling backup.
 
 ## Ingredients, recipes at costing (More > Ingredients, Admin lang)
 - **Ingredients**: pangalan (hindi nagdodoble kahit iba ang laki ng letra), unit (`kg`, `g`, `L`, `mL`, `pc`), stock, minimum stock at cost kada unit (buong centavos, hal. ₱50.00 kada kg). Hindi binubura ang ingredient; ina-archive lang.
@@ -33,6 +33,19 @@ Ang backup file ay version 6; tinatanggap pa rin ang version 2 hanggang 5. Sinus
   - Kulang ang ingredient: hindi matutuloy ang sale at walang magbabago. Sa POS, lalabas ang "Not enough ..." sa cart.
   - Ang gamit ng sale ay naka-save sa sale mismo, kaya tama ang pagbabalik kahit nabago na ang recipe. Ang mga lumang sale at pending sale bago ang feature na ito ay hindi ginagalaw.
 - Hindi pa binabawasan ang ingredient sa personal consumption; gamitin ang Stock out.
+
+
+## Seguridad at proteksyon ng database
+- **Password**: PBKDF2 na 310,000 na ulit. Ang mga lumang account (150,000) ay awtomatikong ina-upgrade sa susunod nilang tamang login; walang kailangang mag-reset ng password. Kung may nabago sa account habang ina-upgrade, hindi ito ino-overwrite.
+- **Patakaran sa password** (kapag gumagawa o nagpapalit lang): hindi bababa sa 8 karakter; kung isang uri lang ng karakter ang gamit, 12 pataas; hindi bababa sa 4 na magkakaibang karakter; bawal ang karaniwang password, ang pangalan ng shop, ang username, magkakasunod na titik/numero (abcdef, 123456, qwerty) at inuulit na pattern.
+- **Login lockout kada account**: bawat 5 maling subok ay may paghihintay (1, 2, 3 ... hanggang 15 minuto). Hiwalay ang bilang ng bawat account; ang mga hindi umiiral na pangalan ay may iisang bilang at pareho ang mensahe, kaya hindi nahuhulaan kung anong username ang totoo. Nasa activity log ang maling login at ang lock, pero hindi kailanman ang password na tinype.
+- **Admin lang** ang: produkto, ingredient, recipe, stock, cancel, refund, expenses, reports, export, users, activity log, settings, at ang paggawa o pag-restore ng backup. Sa loob mismo ng `Backup.create()` at `Backup.restore()` ay may bantay din.
+- **Restore**: bago palitan ang data, ipinapakita ang bilang ngayon laban sa nasa backup. Ang lumang backup na walang password ay tinatanggap pa rin pero may babala at kailangang i-tick ang "I understand". Ang backup file ay version 7 na; tinatanggap pa rin ang version 2 hanggang 6.
+- **Database**: kapag mas bago ang data sa device kaysa sa app, may malinaw na mensahe at walang binabago. Ang upgrade na hindi natapos ay kinakansela at buo ang lumang data. Sinusuri kung kumpleto ang mga store at index pagkabukas.
+- **Settings > Check my data**: read-only na pagsusuri ng mga record at ng mga naka-hold na stock laban sa mga pending na sale. Nag-uulat lang; hindi ito nagbabago o nagbubura.
+
+### Tapat na limitasyon ng seguridad sa browser
+Lahat ng data ay nasa browser ng device na ito. Ang taong may DevTools o pisikal na access ay puwedeng basahin o baguhin ang data, burahin ang lockout, o palabasing Admin siya. Ang lockout, Admin-only at idle logout ay proteksyon laban sa aksidente at casual na paggamit, hindi laban sa taong teknikal. Ang tunay na proteksyon ay ang lock ng device, ang naka-password na backup, ang HTTPS at ang pag-iingat sa pisikal na access.
 
 ## Pagsubok
 Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html`. Gumagamit ito ng sariling test database, kaya hindi ginagalaw ang data ng shop.

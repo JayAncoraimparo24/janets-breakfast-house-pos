@@ -51,7 +51,7 @@ App.render = async function () {
     Auth.watchIdle();
     await App.render();
   } catch (error) {
-    $('view').innerHTML = `<div class="panel bad">Cannot open local storage: ${esc(error.message)} Do not use private/incognito mode.</div>`;
+    $('view').innerHTML = `<div class="panel bad">${error.friendly ? esc(error.message) : `Cannot open local storage: ${esc(error.message)} Do not use private/incognito mode.`}</div>`;
   }
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http'))

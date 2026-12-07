@@ -1,6 +1,6 @@
 'use strict';
 const Backup = {
-  VERSION: 6, /* 3 added the activity log, 4 refunds, transaction numbers and cash closings, 5 ingredients and recipes, 6 ingredient stock history; older files still restore */
+  VERSION: 7, /* 3 added the activity log, 4 refunds, transaction numbers and cash closings, 5 ingredients and recipes, 6 ingredient stock history, 7 password hash counts; older files still restore */
   OLDEST_VERSION: 2,
   toDataURL: blob => new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -14,7 +14,10 @@ const Backup = {
     try { return new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], {type:m[1]}); } catch { return null; }
   },
 
+  /* A backup holds everything, including the account hashes, so only the Admin may make or restore one,
+     whichever screen or code asks for it */
   async create() {
+    Auth.requireAdmin();
     const data = {app:'janets-pos', version:Backup.VERSION, createdAt:new Date().toISOString()};
     for (const name of DB.stores) data[name] = await DB.all(name);
     for (const name of ['images','qrCodes','proofs'])
@@ -68,7 +71,9 @@ const Backup = {
     const optional = v => v === null || num(v);
     const items = list => Array.isArray(list) && list.every(i => i && str(i.productId) && str(i.name) && num(i.qty) && num(i.price));
     const checks = {
-      users: u => id(u.id) && id(u.name) && Auth.ROLES.includes(u.role) && str(u.salt) && str(u.hash) && typeof u.active === 'boolean',
+      /* iterations is missing on accounts made before the hash upgrade; only the two known counts are accepted, so a damaged file cannot make logins take forever */
+      users: u => id(u.id) && id(u.name) && Auth.ROLES.includes(u.role) && str(u.salt) && str(u.hash) && typeof u.active === 'boolean'
+        && (u.iterations === undefined || Auth.ACCEPTED_ITERATIONS.includes(u.iterations)),
       products: p => id(p.id) && str(p.name) && str(p.category) && optional(p.price) && optional(p.stock) && optional(p.minStock)
         && typeof p.available === 'boolean' && typeof p.archived === 'boolean'
         && (p.reserved === undefined || (num(p.reserved) && (p.stock === null || p.reserved <= p.stock))),
@@ -134,7 +139,37 @@ const Backup = {
     return {data:d, skipped};
   },
 
+  /* What a restore would replace, shown before it happens: [label, records now, records in the backup] */
+  COUNT_LABELS: [['users','Users'], ['products','Products'], ['sales','Sales'], ['refunds','Refunds'], ['expenses','Expenses'], ['ingredients','Ingredients'], ['recipes','Recipes']],
+  summary: (current, incoming) => Backup.COUNT_LABELS.map(([name, label]) => [label, current[name] ?? 0, incoming[name]?.length ?? 0]),
+  async counts() {
+    return Object.fromEntries(await Promise.all(Backup.COUNT_LABELS.map(async ([name]) => [name, (await DB.all(name)).length])));
+  },
+
+  /* Read-only check of the data on this device. Nothing is changed or deleted; problems are only listed.
+     It uses the same rules as a backup, then compares the stock held for pending payments with the pending sales that hold it. */
+  async check() {
+    Auth.requireAdmin();
+    const issues = [];
+    const live = {app:'janets-pos', version:Backup.VERSION};
+    for (const name of DB.stores) live[name] = ['images','qrCodes','proofs'].includes(name) ? [] : await DB.all(name);
+    try { Backup.parse(JSON.stringify(live)); } catch (error) { issues.push(error.message === 'Not a valid backup file.' ? 'Some records are not valid (a field is missing or has the wrong kind of value).' : error.message); }
+    const heldProducts = new Map(), heldIngredients = new Map();
+    for (const sale of live.sales.filter(s => s.status === 'pending' && s.reserved))
+      for (const item of sale.items) heldProducts.set(item.productId, (heldProducts.get(item.productId) || 0) + item.qty);
+    for (const sale of live.sales.filter(s => s.ingredientState === 'held')) {
+      if (sale.status !== 'pending') issues.push(`${sale.number || sale.id} holds ingredients but is not pending.`);
+      for (const u of sale.ingredientUse) heldIngredients.set(u.ingredientId, Units.round3((heldIngredients.get(u.ingredientId) || 0) + u.qty));
+    }
+    live.products.filter(p => (p.reserved || 0) !== (heldProducts.get(p.id) || 0))
+      .forEach(p => issues.push(`${p.name}: ${p.reserved || 0} held, but pending sales hold ${heldProducts.get(p.id) || 0}.`));
+    live.ingredients.filter(i => (i.reserved || 0) !== (heldIngredients.get(i.id) || 0))
+      .forEach(i => issues.push(`${i.name}: ${i.reserved || 0} ${i.unit} held, but pending sales hold ${heldIngredients.get(i.id) || 0}.`));
+    return issues;
+  },
+
   async restore(data) {
+    Auth.requireAdmin();
     await DB.tx(DB.stores, s => {
       DB.stores.forEach(name => {
         s(name).clear();
@@ -158,6 +193,8 @@ Views.settings = async function (root) {
       <button data-act="backup">Download backup</button>
       <label class="btn">Restore from file<input type="file" data-restore accept=".json,application/json" hidden></label>
       <span class="muted">The backup is locked with a password you choose. A forgotten backup password cannot be recovered, so write it down.</span></div>
+    <h3>Database check</h3><div class="panel stack"><button data-act="check">Check my data</button>
+      <span class="muted">Looks for records that are damaged or do not add up. It only reports; it never changes or deletes anything.</span></div>
     <h3>One device only</h3><div class="panel muted">All data is stored in this browser on this device. Another phone or computer has its own separate data,
       and restoring a backup replaces data instead of merging it. Clearing browser data erases everything. Back up daily.</div>`;
 
@@ -173,23 +210,36 @@ Views.settings = async function (root) {
   root.querySelector('[data-restore]').onchange = async event => {
     const file = event.target.files[0];
     event.target.value = '';
-    if (!file || !confirm('Restore replaces ALL current data, including users. Continue?')) return;
-    const apply = async text => {
+    if (!file) return;
+    /* Last step: show what will be replaced and ask again. A file without a password needs an extra tick. */
+    const confirmRestore = async (text, legacy) => {
       Auth.requireAdmin();
       const {data, skipped} = Backup.parse(text);
-      const admin = App.user;
-      await Backup.restore(data);
-      await Activity.record('Backup restored', skipped ? `${skipped} damaged image(s) skipped` : '', admin);
-      POS.clear();
-      Auth.logout();
-      toast(skipped ? `Restored. ${skipped} damaged image(s) skipped.` : 'Backup restored. Log in again.');
+      const rows = Backup.summary(await Backup.counts(), data);
+      modal('Replace all data?',
+        `<span>This backup was made ${data.createdAt ? esc(when(data.createdAt)) : 'on an unknown date'}. Restoring <strong>replaces everything on this device</strong>, including users. It is not merged.</span>
+        <div class="panel"><div class="line"><span class="grow muted">&nbsp;</span><span class="muted">Now</span><span class="muted">Backup</span></div>${rows.map(([label, now, incoming]) =>
+          `<div class="line"><span class="grow">${esc(label)}</span><span>${now}</span><span>${incoming}</span></div>`).join('')}</div>` +
+        (skipped ? `<span class="warn">${skipped} damaged image(s) will be skipped.</span>` : '') +
+        (legacy ? `<span class="bad">This file has no password. Anyone who gets it can read your sales and the scrambled passwords of your users. Delete it after restoring, and download a new locked backup.</span>
+          <label class="check"><input type="checkbox" name="understand">I understand this file is not protected</label>` : ''),
+        {submit:'Replace all data', onSubmit: async form => {
+          Auth.requireAdmin();
+          if (legacy && !form.elements.understand.checked) throw new Error('Tick the box to continue with a file that has no password.');
+          const admin = App.user;
+          await Backup.restore(data);
+          await Activity.record('Backup restored', [skipped && `${skipped} damaged image(s) skipped`, legacy && 'file had no password'].filter(Boolean).join(', '), admin);
+          POS.clear();
+          Auth.logout();
+          toast(skipped ? `Restored. ${skipped} damaged image(s) skipped.` : 'Backup restored. Log in again.');
+        }});
     };
     try {
       const text = await file.text();
       /* Older backups have no password */
-      if (!Backup.isLocked(text)) return await apply(text);
+      if (!Backup.isLocked(text)) return await confirmRestore(text, true);
       modal('Open backup', field('Backup password', 'password', '', 'type="password" autocomplete="off"'),
-        {submit:'Restore', onSubmit: async form => apply(await Backup.unlock(text, form.elements.password.value))});
+        {submit:'Continue', onSubmit: async form => confirmRestore(await Backup.unlock(text, form.elements.password.value), false)});
     } catch (error) { toast('Restore failed: ' + error.message); }
   };
   actions(root, {
@@ -197,6 +247,14 @@ Views.settings = async function (root) {
       if (!confirm(`Remove the ${id} QR code?`)) return;
       await DB.remove('qrCodes', id);
       App.render();
+    },
+    check: async () => {
+      const issues = await Backup.check();
+      const kept = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
+      modal('Database check',
+        (issues.length ? `<span class="bad">${issues.length} problem(s) found:</span><div class="panel">${issues.map(i => `<div class="line">${esc(i)}</div>`).join('')}</div>
+          <span class="muted">Nothing was changed. Download a backup, then ask for help before fixing anything.</span>` : '<span>No problems found.</span>') +
+        `<span class="muted">Browser clean-up protection: ${kept === null ? 'not reported by this browser' : kept ? 'on' : 'off, so the browser may clear data if the device runs low on space'}.</span>`);
     },
     backup: () => modal('Download backup',
       field('Backup password (8 or more characters)', 'password', '', 'type="password" autocomplete="off"') +

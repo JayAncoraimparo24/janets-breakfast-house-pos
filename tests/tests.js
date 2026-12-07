@@ -734,6 +734,251 @@ async function main() {
   DB.db.close();
   DB.db = keepDb; DB.name = keepName;
   indexedDB.deleteDatabase(v6Name);
+
+  /* ===== Phase 4C: security and database protection ===== */
+  App.user = admin;
+  const failText = async fn => { try { await fn(); return ''; } catch (e) { return e.message; } };
+  const policy = (pw, name = 'Someone') => { try { Auth.checkPassword(name, pw); return ''; } catch (e) { return e.message; } };
+
+  /* Password rules */
+  const refusedPasswords = [['Ab1!xyZ', 'only 7 characters'], ['12345678', 'numbers only'], ['aaaaaaaa', 'one repeated character'], ['abc1abc1', 'a short repeated pattern'],
+    ['purplebanan', 'one kind of character and under 12'], ['Password1', 'a common password with a number'], ['qwerty123', 'a common password'], ['Janet!2026ab', 'has the shop name'],
+    ['MyKitchen#99', 'has the word kitchen'], ['Abcdef#9xK', 'a run of letters'], ['987654Zq!', 'a run of numbers'], ['Xqwerty!9', 'a keyboard row'], ['abcdabcdabcd', 'a repeated pattern'], ['Zzzzzz#19', 'the same letter again and again']];
+  for (const [pw, why] of refusedPasswords) check(policy(pw) !== '', `password refused: ${why}`);
+  check(policy('Maricel#2026x', 'Maricel') !== '', 'password refused: contains the username');
+  check(policy('rosa-7Zq!kf', 'Rosario Santos') === '', 'a short username part does not block a good password');
+  for (const pw of ['Tr0ub4dor&3', 'purplebananas', 'kapeng-barako-2026', 'Salamat#Po9x', 'Maayos na umaga 7'])
+    same(policy(pw), '', `password accepted: ${pw.replace(/./g, (c, i) => i < 3 ? c : '*')}`);
+
+  /* Password hashes: new accounts, old accounts, and upgrading without forcing anything */
+  const goodPw = 'Maayos-na-Umaga-91';
+  const fresh = await Auth.makeUser('Nora New', goodPw, 'cashier');
+  same([fresh.iterations, await Auth.verify(fresh, goodPw), await Auth.verify(fresh, goodPw + 'x')], [310000, true, false], 'a new account uses 310,000 iterations and verifies');
+  await DB.put('users', fresh);
+  const oldSalt = Auth.hex(crypto.getRandomValues(new Uint8Array(16)));
+  const oldAccount = {id:'u-legacy', name:'Lena Legacy', role:'admin', salt:oldSalt, hash:await Auth.hash(goodPw, oldSalt, 150000), active:true};
+  await DB.put('users', oldAccount);
+  same([await Auth.verify(oldAccount, goodPw), await Auth.verify(oldAccount, 'wrong-Pass-1'), Auth.iterationsOf(oldAccount)], [true, false, 150000], 'an old account without a count still verifies with 150,000');
+  await DB.put('users', {id:'u-off', name:'Pia Disabled', role:'cashier', salt:'a', hash:'b', active:false});
+  localStorage.removeItem(Auth.GUARD_KEY);
+  const wrongTry = 'WrongPass#123';
+  const wrongForOld = await failText(() => Auth.login('Lena Legacy', wrongTry));
+  const afterWrong = await DB.get('users', 'u-legacy');
+  same([wrongForOld, afterWrong.hash === oldAccount.hash, afterWrong.iterations], ['Wrong username or password.', true, undefined], 'a wrong password does not change or upgrade the account');
+  const upgraded = await Auth.login('lena legacy', goodPw);
+  const savedUpgrade = await DB.get('users', 'u-legacy');
+  same([upgraded.iterations, savedUpgrade.iterations, savedUpgrade.salt !== oldSalt, savedUpgrade.hash !== oldAccount.hash, await Auth.verify(savedUpgrade, goodPw)], [310000, 310000, true, true, true],
+    'the right password logs in and quietly upgrades an old account');
+  same([savedUpgrade.id, savedUpgrade.name, savedUpgrade.role, savedUpgrade.active], ['u-legacy', 'Lena Legacy', 'admin', true], 'the upgrade keeps the rest of the account as it was');
+  check((await DB.all('activity')).some(a => a.action === 'Password security upgraded' && a.userId === 'u-legacy'), 'the upgrade is written to the activity log');
+  same((await Auth.login('Lena Legacy', goodPw)).hash, savedUpgrade.hash, 'logging in again does not change an upgraded account');
+  const newBefore = (await DB.get('users', fresh.id)).hash;
+  await Auth.login('Nora New', goodPw);
+  same((await DB.get('users', fresh.id)).hash, newBefore, 'a new account is not rewritten at login');
+  same(await failText(() => Auth.login('Pia Disabled', 'anything-Goes-1')), 'Wrong username or password.', 'a disabled account cannot log in');
+  /* Two logins at the same moment, and an account changed while it was being upgraded */
+  const raceSalt = Auth.hex(crypto.getRandomValues(new Uint8Array(16)));
+  await DB.put('users', {id:'u-race', name:'Rey Race', role:'cashier', salt:raceSalt, hash:await Auth.hash(goodPw, raceSalt, 150000), active:true});
+  const both = await Promise.allSettled([Auth.login('Rey Race', goodPw), Auth.login('Rey Race', goodPw)]);
+  const raced = await DB.get('users', 'u-race');
+  same([both.map(r => r.status), raced.iterations, await Auth.verify(raced, goodPw)], [['fulfilled', 'fulfilled'], 310000, true], 'two logins at once both work and leave a valid upgraded account');
+  const snapshotOld = {id:'u-race2', name:'Ron Race', role:'cashier', salt:'oldsalt', hash:await Auth.hash(goodPw, 'oldsalt', 150000), active:true};
+  const changedMeanwhile = {...snapshotOld, salt:'resetsalt', hash:await Auth.hash('Another-Pass-55', 'resetsalt'), iterations:310000};
+  await DB.put('users', changedMeanwhile);
+  const back = await Auth.upgradeHash(snapshotOld, goodPw);
+  same([(await DB.get('users', 'u-race2')).hash === changedMeanwhile.hash, back === snapshotOld], [true, true], 'an account changed while it was being upgraded is not overwritten');
+  await DB.put('users', {...snapshotOld, id:'u-race3', name:'Rio Race'});
+  await DB.remove('users', 'u-race3');
+  same((await Auth.upgradeHash({...snapshotOld, id:'u-race3'}, goodPw)).id, 'u-race3', 'an account deleted while it was being upgraded is not brought back');
+  check((await DB.get('users', 'u-race3')) === undefined, 'nothing was written for the deleted account');
+
+  /* Failed logins are counted for each account on its own */
+  localStorage.removeItem(Auth.GUARD_KEY);
+  const lockedText = /^Too many tries\. Wait \d+ seconds\.$/;
+  for (let i = 0; i < 4; i++) await failText(() => Auth.login('Lena Legacy', wrongTry));
+  same(await failText(() => Auth.login('Lena Legacy', goodPw)) === '', true, 'four wrong tries do not lock an account');
+  same(Auth.readGuard()['lena legacy'], undefined, 'a right password clears that account\'s count');
+  for (let i = 0; i < 5; i++) await failText(() => Auth.login('Lena Legacy', wrongTry));
+  const lenaLocked = await failText(() => Auth.login('Lena Legacy', goodPw));
+  check(lockedText.test(lenaLocked), 'the fifth wrong try locks the account, even for the right password: ' + lenaLocked);
+  same((await Auth.login('Nora New', goodPw)).name, 'Nora New', 'another account can still log in while one is locked');
+  same(await failText(() => Auth.login('Nora New', wrongTry)), 'Wrong username or password.', 'a wrong try on another account is counted on its own');
+  same([Auth.readGuard()['nora new'].tries, Auth.readGuard()['lena legacy'].tries], [1, 5], 'each account has its own count');
+  for (let i = 0; i < 5; i++) await failText(() => Auth.login('Nobody Here', wrongTry));
+  check(lockedText.test(await failText(() => Auth.login('Nobody Here', wrongTry))), 'unknown names are locked after repeated tries, with the same message as a real account');
+  same(await failText(() => Auth.login('Nobody Else', wrongTry)).then(t => lockedText.test(t)), true, 'every unknown name shares one count');
+  const logins = (await DB.all('activity')).filter(a => a.action === 'Failed login' || a.action === 'Account locked');
+  check(logins.length > 0 && logins.every(a => !a.detail.includes(wrongTry)), 'the activity log records failed logins but never the password that was typed');
+  check((await DB.all('activity')).some(a => a.action === 'Account locked' && a.user === 'Lena Legacy'), 'a locked account is written to the activity log');
+  const lockEntry = Auth.readGuard()['lena legacy'];
+  localStorage.setItem(Auth.GUARD_KEY, JSON.stringify({...Auth.readGuard(), 'lena legacy':{...lockEntry, until:Date.now() - 1000}}));
+  same((await Auth.login('Lena Legacy', goodPw)).name, 'Lena Legacy', 'an account works again when its wait is over');
+  same(Auth.readGuard()['lena legacy'], undefined, 'a right password after the wait clears the count');
+  localStorage.setItem(Auth.GUARD_KEY, JSON.stringify({'nora new':{tries:9, until:0}}));
+  await failText(() => Auth.login('Nora New', wrongTry));
+  const longer = Auth.readGuard()['nora new'];
+  check(longer.tries === 10 && longer.until - Date.now() > 110000 && longer.until - Date.now() <= 120000, 'the tenth wrong try locks for two minutes');
+  localStorage.setItem(Auth.GUARD_KEY, JSON.stringify({'nora new':{tries:149, until:0}}));
+  await failText(() => Auth.login('Nora New', wrongTry));
+  check(Auth.readGuard()['nora new'].until - Date.now() <= 15 * 60 * 1000 + 1000, 'a lock never lasts more than 15 minutes');
+  localStorage.setItem(Auth.GUARD_KEY, '{not json');
+  same(Auth.readGuard(), {}, 'a damaged lock record is ignored instead of crashing');
+  localStorage.setItem(Auth.GUARD_KEY, '[1,2]');
+  same(Auth.readGuard(), {}, 'a lock record of the wrong shape is ignored');
+  localStorage.removeItem(Auth.GUARD_KEY);
+  for (let i = 0; i < 30; i++) Auth.failed('name-' + i);
+  check(Object.keys(Auth.readGuard()).length <= Auth.MAX_GUARDS, 'the list of counted names stays short');
+  localStorage.removeItem(Auth.GUARD_KEY);
+
+  /* Only two accounts may be active in a backup, so the helper accounts above are switched off first */
+  for (const u of await DB.all('users')) if (u.active && u.id !== 'u-legacy' && u.id !== fresh.id) await DB.put('users', {...u, active:false});
+
+  /* Admin only: every protected action must refuse a cashier, and the cashier's own work must still work */
+  const crew = await Auth.login('Nora New', goodPw);
+  await Closing.close({date:'2031-02-04', startingCash:0, actualCash:0, notes:''});
+  const adminOnly = [
+    ['delete a product', () => Products.remove('p01')], ['open the product form', () => Products.form(null)],
+    ['Products screen', () => Views.products(document.createElement('div'))], ['Users screen', () => Views.users(document.createElement('div'))],
+    ['Activity log screen', () => Views.activity(document.createElement('div'))], ['Reports screen', () => Views.reports(document.createElement('div'))],
+    ['Expenses screen', () => Views.expenses(document.createElement('div'))], ['Settings screen', () => Views.settings(document.createElement('div'))],
+    ['Ingredients screen', () => Views.ingredients(document.createElement('div'))], ['set product stock', () => Inventory.setStock('p01', 5, '')],
+    ['save an ingredient', () => Ingredients.save({name:'Salt Test', unit:'kg', stock:1})], ['save a recipe', () => Recipes.save('p01', [{ingredientId:'x', qty:1}])],
+    ['remove a recipe', () => Recipes.remove('p01')], ['move ingredient stock', () => IngredientStock.move({ingredientId:'x', type:'in', qty:1, unit:'kg'})],
+    ['cancel a sale', () => Payments.cancel('x', 'no')], ['refund a sale', () => Refunds.create('x', {amount:100, reason:'no', method:'Cash'})],
+    ['open the refund form', () => Refunds.form({id:'x', items:[], total:0}, [])], ['export a report', () => Exports.save('sales', 'csv', 'day', dayKey())],
+    ['make a backup', () => Backup.create()], ['restore a backup', () => Backup.restore({})], ['check the database', () => Backup.check()],
+    ['replace a cash closing', () => Closing.close({date:'2031-02-04', startingCash:0, actualCash:100, notes:''})]];
+  App.user = crew;
+  const beforeAudit = await snap();
+  for (const [label, fn] of adminOnly) same(await failText(fn), 'Admin access only.', `cashier refused: ${label}`);
+  check(await snap() === beforeAudit, 'nothing changed while the cashier tried every admin action');
+  const sold = await sell([['dp3', 1]]);
+  check(sold.number !== undefined, 'cashier can still make a sale');
+  const waiting = await pend([['dp3', 1]]);
+  same((await Payments.confirm(waiting.id)).status, 'paid', 'cashier can still confirm a payment');
+  same((await Orders.move(sold.id, 'preparing')).orderStatus, 'preparing', 'cashier can still move an order along');
+  await Inventory.consume('dp3', 1, 'staff meal');
+  check(true, 'cashier can still record personal consumption');
+  same((await Closing.close({date:'2031-02-05', startingCash:0, actualCash:0, notes:''})).date, '2031-02-05', 'cashier can still close a new day');
+  for (const view of ['pos', 'history', 'dashboard', 'inventory', 'closing']) same(await failText(() => Views[view](document.createElement('div'))), '', `cashier can still open the ${view} screen`);
+  App.user = admin;
+  for (const [label, fn] of adminOnly.filter(([name]) => ['Products screen', 'Users screen', 'Activity log screen', 'Reports screen', 'Expenses screen', 'Settings screen', 'Ingredients screen', 'make a backup', 'check the database', 'cancel a sale', 'save a recipe', 'move ingredient stock'].includes(name)))
+    check(!/Admin access only/.test(await failText(fn)), `admin is allowed: ${label}`);
+
+  /* Backups: password hash counts, version, summary, and the warning for files with no password */
+  const withHashes = await Backup.create();
+  same([withHashes.version, withHashes.users.find(u => u.id === 'u-legacy').iterations, withHashes.users.find(u => u.id === 'u-off').iterations], [7, 310000, undefined], 'the backup keeps each account\'s hash count');
+  check(Backup.parse(JSON.stringify(withHashes)).data.users.some(u => u.id === 'u-off'), 'a backup with old and new accounts passes validation');
+  const hashBad = (label, value) => { const copy = JSON.parse(JSON.stringify(withHashes)); copy.users[0].iterations = value; return fails(() => Backup.parse(JSON.stringify(copy)), `backup refused: ${label}`); };
+  await hashBad('a hash count of 1', 1); await hashBad('a huge hash count', 2e9); await hashBad('a hash count given as text', '310000'); await hashBad('a hash count of zero', 0);
+  const oldFormat = JSON.parse(JSON.stringify(withHashes)); oldFormat.version = 6; oldFormat.users.forEach(u => delete u.iterations);
+  same(Backup.parse(JSON.stringify(oldFormat)).data.users.every(u => u.iterations === undefined), true, 'a version 6 backup without hash counts still restores');
+  const tooNew = JSON.parse(JSON.stringify(withHashes)); tooNew.version = Backup.VERSION + 1;
+  await fails(() => Promise.resolve().then(() => Backup.parse(JSON.stringify(tooNew))), 'a backup from a newer version of the app is refused');
+  const rows = Backup.summary({users:2, products:15, sales:9}, {users:[{}], products:[{}, {}], sales:[]});
+  same([rows.find(r => r[0] === 'Users'), rows.find(r => r[0] === 'Products'), rows.find(r => r[0] === 'Sales'), rows.find(r => r[0] === 'Refunds')], [['Users', 2, 1], ['Products', 15, 2], ['Sales', 9, 0], ['Refunds', 0, 0]], 'the restore summary compares what is here with what is in the file');
+  const liveCounts = await Backup.counts();
+  same([liveCounts.users, liveCounts.sales], [(await DB.all('users')).length, (await DB.all('sales')).length], 'the summary counts what is on this device');
+  const plainBackup = JSON.stringify(withHashes), locked = await Backup.lock(plainBackup, 'Backup-Pass-Word-1');
+  same([Backup.isLocked(plainBackup), Backup.isLocked(locked)], [false, true], 'a file with no password is told apart from a locked one');
+  /* The restore screen itself */
+  const dlgBox = $('dlg'), settingsBox = document.createElement('div'), pause = ms => new Promise(r => setTimeout(r, ms));
+  await Views.settings(settingsBox);
+  const chooseFile = async content => {
+    const dt = new DataTransfer(); dt.items.add(new File([content], 'backup.json', {type:'application/json'}));
+    const input = settingsBox.querySelector('[data-restore]'); input.files = dt.files;
+    await input.onchange({target:input}); await pause(300);
+  };
+  const usersBefore = (await DB.all('users')).length;
+  await chooseFile(plainBackup);
+  const warnText = dlgBox.innerText;
+  check(/no password/i.test(warnText) && /I understand/.test(warnText) && /Users/.test(warnText) && /Now/.test(warnText), 'a file with no password shows the warning and the comparison before restoring');
+  dlgBox.querySelector('[data-submit]').click(); await pause(300);
+  check(/Tick the box/.test(dlgBox.innerText) && dlgBox.open && (await DB.all('users')).length === usersBefore, 'a file with no password cannot be restored without ticking the box');
+  dlgBox.querySelector('[name=understand]').checked = true;
+  dlgBox.querySelector('[data-submit]').click(); await pause(1500);
+  check(App.user === null && (await DB.get('users', 'u-legacy')) !== undefined, 'after the box is ticked the restore goes ahead and logs everyone out');
+  check((await DB.all('activity')).some(a => a.action === 'Backup restored' && /no password/.test(a.detail)), 'the restore of a file with no password is written to the activity log');
+  App.user = admin; Auth.touch();
+  await chooseFile(locked);
+  check(/Backup password/.test(dlgBox.innerText), 'a locked backup asks for its password first');
+  dlgBox.querySelector('[name=password]').value = 'Backup-Pass-Word-1'; dlgBox.querySelector('[data-submit]').click(); await pause(2500);
+  check(/Replace all data/.test(dlgBox.innerText) && !/no password/i.test(dlgBox.innerText) && !dlgBox.querySelector('[name=understand]'), 'a locked backup shows the comparison without the warning');
+  dlgBox.close();
+  check((await DB.get('users', 'u-legacy')) !== undefined, 'closing the dialog restores nothing');
+  await chooseFile('{"not":"a backup"}');
+  check(!dlgBox.open || !/Replace all data/.test(dlgBox.innerText), 'a damaged file never reaches the restore step');
+  if (dlgBox.open) dlgBox.close();
+  App.user = admin;
+  same(await failText(() => { App.user = crew; return Backup.restore(Backup.parse(plainBackup).data); }), 'Admin access only.', 'restore refuses a cashier even when called directly');
+  App.user = admin;
+
+  /* Database protection. Each case uses its own database, so the test data and real data are never touched. */
+  const keyOf = {images:'productId', qrCodes:'method', days:'date', proofs:'saleId', counters:'key', closings:'date', recipes:'productId'};
+  const rawDb = (name, version, stores, {indexes = true, seed = {}} = {}) => new Promise((resolve, reject) => {
+    const open = indexedDB.open(name, version);
+    open.onupgradeneeded = () => {
+      stores.forEach(n => open.result.createObjectStore(n, {keyPath:keyOf[n] || 'id'}));
+      if (indexes) {
+        open.transaction.objectStore('sales').createIndex('number', 'number', {unique:true});
+        if (stores.includes('ingredients')) open.transaction.objectStore('ingredients').createIndex('nameKey', 'nameKey', {unique:true});
+        if (stores.includes('recipes')) open.transaction.objectStore('recipes').createIndex('ingredientIds', 'ingredientIds', {multiEntry:true});
+      }
+    };
+    open.onsuccess = () => {
+      const t = open.result.transaction(Object.keys(seed).length ? Object.keys(seed) : [stores[0]], 'readwrite');
+      Object.entries(seed).forEach(([store, records]) => records.forEach(r => t.objectStore(store).put(r)));
+      t.oncomplete = () => { open.result.close(); resolve(); };
+      t.onerror = () => reject(t.error);
+    };
+    open.onerror = () => reject(open.error);
+  });
+  const countRaw = (name, store) => new Promise((resolve, reject) => {
+    const open = indexedDB.open(name);
+    open.onsuccess = () => { const r = open.result.transaction(store).objectStore(store).count(); r.onsuccess = () => { const out = [open.result.version, r.result]; open.result.close(); resolve(out); }; };
+    open.onerror = () => reject(open.error);
+  });
+  const safeDb = DB.db, safeName = DB.name, stamp = Date.now();
+  const tryOpen = async name => { DB.name = name; const text = await failText(() => DB.open()); const stillSame = DB.db === safeDb; DB.name = safeName; return {text, stillSame}; };
+  /* A newer copy of the data than this app understands */
+  await rawDb('jbh-4c-new-' + stamp, DB.VERSION + 1, DB.stores, {seed:{products:[{id:'keep1', name:'Kept', price:100}]}});
+  const newer = await tryOpen('jbh-4c-new-' + stamp);
+  check(/newer data/.test(newer.text) && /Nothing was changed/.test(newer.text) && newer.stillSame, 'a database newer than the app is refused with a clear message: ' + newer.text);
+  same(await countRaw('jbh-4c-new-' + stamp, 'products'), [DB.VERSION + 1, 1], 'a newer database is left exactly as it was');
+  const friendlyCheck = await (async () => { DB.name = 'jbh-4c-new-' + stamp; try { await DB.open(); return null; } catch (e) { return e.friendly; } finally { DB.name = safeName; } })();
+  same(friendlyCheck, true, 'the start screen can show that message as written');
+  /* An upgrade that cannot finish leaves the old data alone */
+  const stuckStores = v6Stores.map(([n]) => n);
+  await rawDb('jbh-4c-stuck-' + stamp, 6, stuckStores, {indexes:false, seed:{ingredients:[
+    {id:'i1', name:'Rice', nameKey:'rice', unit:'kg', stock:1, minStock:null, cost:null, archived:false},
+    {id:'i2', name:'Rice ', nameKey:'rice', unit:'kg', stock:2, minStock:null, cost:null, archived:false}]}});
+  const stuck = await tryOpen('jbh-4c-stuck-' + stamp);
+  check(/could not be completed/.test(stuck.text) && /not changed/.test(stuck.text) && stuck.stillSame, 'an upgrade that cannot finish is cancelled with a clear message: ' + stuck.text);
+  same(await countRaw('jbh-4c-stuck-' + stamp, 'ingredients'), [6, 2], 'the failed upgrade left the old version and every record in place');
+  /* A database with a missing store or index */
+  await rawDb('jbh-4c-index-' + stamp, DB.VERSION, DB.stores, {indexes:false});
+  const noIndex = await tryOpen('jbh-4c-index-' + stamp);
+  check(/incomplete/.test(noIndex.text) && /sales\.number/.test(noIndex.text) && noIndex.stillSame, 'a database missing its unique indexes is refused: ' + noIndex.text);
+  await rawDb('jbh-4c-store-' + stamp, DB.VERSION, DB.stores.filter(n => n !== 'ingredientLogs'));
+  const noStore = await tryOpen('jbh-4c-store-' + stamp);
+  check(/incomplete/.test(noStore.text) && /ingredientLogs/.test(noStore.text), 'a database missing a store is refused: ' + noStore.text);
+  for (const n of ['new', 'stuck', 'index', 'store']) indexedDB.deleteDatabase(`jbh-4c-${n}-${stamp}`);
+  same(DB.db === safeDb && DB.name === safeName, true, 'the main test database was never replaced by a refused one');
+  /* The database check only reports */
+  const checkName = 'jbh-4c-check-' + stamp;
+  DB.name = checkName; await DB.open();
+  await DB.put('users', {id:'ua', name:'Check Admin', role:'admin', salt:'s', hash:'h', active:true});
+  same(await Backup.check(), [], 'a healthy database has no problems');
+  await DB.put('products', {id:'bad1', name:'Held Wrongly', category:'', price:100, stock:5, reserved:3, minStock:null, available:true, archived:false});
+  await DB.put('products', {id:'bad2', name:'Damaged', category:'', price:'free', stock:5, minStock:null, available:true, archived:false});
+  await DB.put('ingredients', {id:'ib', name:'Held Salt', nameKey:'held salt', unit:'kg', stock:5, reserved:2, minStock:null, cost:null, archived:false});
+  const problemsBefore = JSON.stringify([await DB.all('products'), await DB.all('ingredients')]);
+  const found = await Backup.check();
+  check(found.some(t => /Held Wrongly: 3 held/.test(t)) && found.some(t => /Held Salt: 2 kg held/.test(t)) && found.some(t => /not valid/.test(t)), 'the check lists damaged records and holds that no pending sale explains: ' + found.join(' | '));
+  same(JSON.stringify([await DB.all('products'), await DB.all('ingredients')]), problemsBefore, 'the check changed and deleted nothing');
+  DB.db.close(); DB.db = safeDb; DB.name = safeName;
+  indexedDB.deleteDatabase(checkName);
+  same(DB.db === safeDb, true, 'back on the main test database');
 }
 
 main().catch(e => { failed++; lines.push('FAIL crashed: ' + (e.stack || e)); }).finally(() => {
