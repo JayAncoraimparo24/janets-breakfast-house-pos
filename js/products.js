@@ -26,10 +26,11 @@ const Products = {
   /* Sales and stock history keep their own copy of the name and price */
   async remove(id) {
     Auth.requireAdmin();
-    await DB.tx(['products','images','activity'], async s => {
+    await DB.tx(['products','images','recipes','activity'], async s => {
       const product = await DB.req(s('products').get(id));
       s('products').delete(id);
       s('images').delete(id);
+      s('recipes').delete(id); /* a recipe cannot outlive its product */
       Activity.add(s, 'Product deleted', product?.name || id);
     });
     delete POS.cart[id];

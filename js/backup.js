@@ -1,6 +1,6 @@
 'use strict';
 const Backup = {
-  VERSION: 4, /* 3 added the activity log, 4 refunds, transaction numbers and cash closings; older files still restore */
+  VERSION: 5, /* 3 added the activity log, 4 refunds, transaction numbers and cash closings, 5 ingredients and recipes; older files still restore */
   OLDEST_VERSION: 2,
   toDataURL: blob => new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -86,16 +86,29 @@ const Backup = {
         && str(r.date) && str(r.user) && items(r.items),
       counters: c => id(c.key) && num(c.value),
       closings: c => /^\d{4}-\d{2}-\d{2}$/.test(c.date) && ['startingCash','cashSales','cashRefunds','cashExpenses','expected','actual'].every(k => num(c[k]))
-        && Number.isInteger(c.variance) && str(c.closedBy)
+        && Number.isInteger(c.variance) && str(c.closedBy),
+      ingredients: i => Ingredients.problem(i) === '',
+      recipes: r => id(r.productId) && Array.isArray(r.lines) && Array.isArray(r.ingredientIds)
     };
     /* Backups made before these stores existed */
-    ['proofs','activity','refunds','counters','closings'].forEach(name => { if (d && !d[name]) d[name] = []; });
+    ['proofs','activity','refunds','counters','closings','ingredients','recipes'].forEach(name => { if (d && !d[name]) d[name] = []; });
     if (!d || d.app !== 'janets-pos' || !Number.isInteger(d.version) || d.version < Backup.OLDEST_VERSION || d.version > Backup.VERSION
       || !DB.stores.every(name => Array.isArray(d[name]) && d[name].every(r => r && checks[name](r))))
       throw new Error('Not a valid backup file.');
     if (!d.users.some(u => u.active && u.role === 'admin')) throw new Error('This backup has no Admin account.');
     if (d.users.filter(u => u.active).length > Auth.MAX_ACTIVE) throw new Error(`This backup has more than ${Auth.MAX_ACTIVE} active accounts.`);
     if (new Set(d.users.map(u => u.name.trim().toLowerCase())).size !== d.users.length) throw new Error('This backup has duplicate usernames.');
+    /* Ingredients and recipes must point at things that exist, in the same unit */
+    const ingredients = new Map(d.ingredients.map(i => [i.id, i]));
+    if (ingredients.size !== d.ingredients.length) throw new Error('This backup has duplicate ingredient records.');
+    if (new Set(d.ingredients.map(i => i.nameKey)).size !== d.ingredients.length) throw new Error('This backup has duplicate ingredient names.');
+    const productIds = new Set(d.products.map(p => p.id));
+    if (new Set(d.recipes.map(r => r.productId)).size !== d.recipes.length) throw new Error('This backup has two recipes for one product.');
+    for (const recipe of d.recipes) {
+      if (!productIds.has(recipe.productId)) throw new Error('This backup has a recipe for a product that is missing.');
+      const bad = Recipes.problem(recipe, ingredients);
+      if (bad) throw new Error('This backup has a recipe that does not make sense: ' + bad);
+    }
     const numbers = d.sales.map(s => s.number).filter(Boolean);
     if (new Set(numbers).size !== numbers.length) throw new Error('This backup has duplicate transaction numbers.');
     let skipped = 0;

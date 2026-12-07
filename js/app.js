@@ -1,6 +1,6 @@
 'use strict';
 const NAV = [['dashboard','home','Dashboard'], ['pos','cart','POS'], ['history','receipt','History'], ['more','menu','More']];
-const MORE = [['products','Products',true,'box'], ['inventory','Inventory',false,'clipboard'], ['closing','Cash closing',false,'banknote'],['expenses','Expenses',true,'wallet'],
+const MORE = [['products','Products',true,'box'], ['inventory','Inventory',false,'clipboard'], ['ingredients','Ingredients',true,'dine'], ['closing','Cash closing',false,'banknote'],['expenses','Expenses',true,'wallet'],
   ['reports','Sales reports',true,'chart'], ['users','Users',true,'users'], ['activity','Activity log',true,'history'], ['settings','Settings & backup',true,'settings']];
 
 Views.more = function (root) {

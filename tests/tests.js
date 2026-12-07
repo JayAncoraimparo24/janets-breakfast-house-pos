@@ -287,6 +287,157 @@ async function main() {
   same(twoEggs.best.length, 2, 'two different products with the same name stay separate');
   const manyItems = Array.from({length:7}, (_, i) => ({productId:'m' + i, name:'M' + i, qty:i + 1, price:100}));
   same(Reports.summary([paidSale('b8', '08:00:00', manyItems)], [], [today, today]).best.map(b => b[0]), ['M6', 'M5', 'M4', 'M3', 'M2'], 'best sellers keep the top five, highest first');
+
+  /* Phase 4A: database v6 migration. A real version 5 database is built by hand, then opened by the app code. */
+  const oldName = 'jbh-test-v5-' + Date.now();
+  const v5Stores = [['users','id'], ['products','id'], ['images','productId'], ['qrCodes','method'], ['sales','id'], ['logs','id'], ['expenses','id'],
+    ['days','date'], ['proofs','saleId'], ['activity','id'], ['refunds','id'], ['counters','key'], ['closings','date']];
+  const v5Data = {
+    users:[{id:'mu1', name:'Mig Admin', role:'admin', salt:'s', hash:'h', active:true}],
+    products:[{id:'mp1', name:'Mig Item', category:'Meals', price:1000, stock:10, reserved:4, minStock:2, available:true, archived:false}],
+    sales:[{id:'ms1', number:'JBH-20300101-001', date:nowIso(), paidAt:null, status:'pending', reserved:true, method:'GCash', orderType:'dine-in', cashier:'Mig Admin',
+      items:[{productId:'mp1', name:'Mig Item', qty:4, price:1000}], total:4000, received:null, change:null}],
+    activity:[{id:'ma1', date:nowIso(), action:'Order created', detail:'x', userId:'mu1', user:'Mig Admin'}],
+    counters:[{key:'JBH-20300101', value:1}],
+    expenses:[{id:'me1', date:'2030-01-01', category:'Rice', amount:5000, user:'Mig Admin'}]
+  };
+  await new Promise((resolve, reject) => {
+    const open = indexedDB.open(oldName, 5);
+    open.onupgradeneeded = () => {
+      v5Stores.forEach(([name, key]) => open.result.createObjectStore(name, {keyPath:key}));
+      open.transaction.objectStore('sales').createIndex('number', 'number', {unique:true});
+    };
+    open.onsuccess = () => {
+      const t = open.result.transaction(Object.keys(v5Data), 'readwrite');
+      Object.entries(v5Data).forEach(([name, rows]) => rows.forEach(row => t.objectStore(name).put(row)));
+      t.oncomplete = () => { open.result.close(); resolve(); };
+      t.onerror = () => reject(t.error);
+    };
+    open.onerror = () => reject(open.error);
+  });
+  const mainDb = DB.db, mainName = DB.name;
+  const openOld = async () => { DB.name = oldName; await DB.open(); };
+  const countsOf = async () => Object.fromEntries(await Promise.all(Object.keys(v5Data).map(async n => [n, (await DB.all(n)).length])));
+  await openOld();
+  same(DB.db.version, 6, 'a version 5 database upgrades to version 6');
+  check(DB.stores.every(n => DB.db.objectStoreNames.contains(n)), 'every store exists after the upgrade');
+  same(await countsOf(), {users:1, products:1, sales:1, activity:1, counters:1, expenses:1}, 'no existing record is lost or added by the upgrade');
+  const migrated = await DB.get('products', 'mp1');
+  same([migrated.name, migrated.stock, migrated.reserved, migrated.category], ['Mig Item', 10, 4, 'Meals'], 'products and held stock are untouched by the upgrade');
+  same([(await DB.get('sales', 'ms1')).reserved, (await DB.get('sales', 'ms1')).number], [true, 'JBH-20300101-001'], 'pending sale and its hold survive the upgrade');
+  same([(await DB.all('ingredients')).length, (await DB.all('recipes')).length], [0, 0], 'the new stores start empty');
+  const idx = (store, name) => DB.db.transaction(store).objectStore(store).indexNames.contains(name);
+  check(idx('ingredients', 'nameKey') && idx('recipes', 'ingredientIds') && idx('sales', 'number'), 'new indexes exist and the sales number index is kept');
+  DB.db.close();
+  await openOld();
+  same(await countsOf(), {users:1, products:1, sales:1, activity:1, counters:1, expenses:1}, 'opening the upgraded database again changes nothing');
+  DB.db.close();
+  DB.db = mainDb; DB.name = mainName;
+  indexedDB.deleteDatabase(oldName);
+
+  /* Ingredients */
+  App.user = admin;
+  const rice = await Ingredients.save({name:'  Rice ', unit:'kg', stock:5, minStock:1, cost:6000});
+  same([rice.name, rice.nameKey, rice.unit, rice.stock, rice.minStock, rice.cost, rice.archived], ['Rice', 'rice', 'kg', 5, 1, 6000, false], 'ingredient is saved with a clean name');
+  const eggs = await Ingredients.save({name:'Eggs', unit:'pc', stock:30, minStock:null, cost:null});
+  const oil = await Ingredients.save({name:'Cooking oil', unit:'L', stock:2.5, minStock:0.5, cost:null});
+  same([eggs.cost, oil.stock], [null, 2.5], 'cost can be left empty and stock can have decimals');
+  await fails(() => Ingredients.save({name:' rice', unit:'kg', stock:1}), 'duplicate ingredient name is refused');
+  await fails(() => Ingredients.save({name:'RICE  ', unit:'g', stock:1}), 'duplicate name ignores capital letters and spaces');
+  await fails(() => DB.tx(['ingredients'], s => { s('ingredients').add({...rice, id:'ing-other'}); }), 'the database itself refuses a duplicate ingredient name');
+  for (const [label, bad] of [['empty name', {name:'  ', unit:'kg', stock:1}], ['unknown unit', {name:'Salt', unit:'lb', stock:1}],
+    ['negative stock', {name:'Salt', unit:'kg', stock:-1}], ['too many decimals', {name:'Salt', unit:'kg', stock:1.2345}],
+    ['stock that is not a number', {name:'Salt', unit:'kg', stock:NaN}], ['missing stock', {name:'Salt', unit:'kg'}],
+    ['negative minimum', {name:'Salt', unit:'kg', stock:1, minStock:-2}], ['cost with centavo fractions', {name:'Salt', unit:'kg', stock:1, cost:1.5}],
+    ['negative cost', {name:'Salt', unit:'kg', stock:1, cost:-100}], ['very long name', {name:'x'.repeat(61), unit:'kg', stock:1}]])
+    await fails(() => Ingredients.save(bad), `invalid ingredient refused: ${label}`);
+  same((await DB.all('ingredients')).length, 3, 'refused ingredients were not saved');
+  const edited = await Ingredients.save({id:rice.id, name:'Rice', unit:'kg', stock:999, minStock:2, cost:6500});
+  same([edited.stock, edited.minStock, edited.cost, edited.id], [5, 2, 6500, rice.id], 'editing keeps the id and never changes stock');
+  await fails(() => Ingredients.save({id:'nope', name:'Ghost', unit:'kg', stock:1}), 'editing a missing ingredient is refused');
+  App.user = cashier;
+  await fails(() => Ingredients.save({name:'Salt', unit:'kg', stock:1}), 'cashier cannot add ingredients');
+  App.user = admin;
+  const ingActions = (await DB.all('activity')).map(a => a.action);
+  check(ingActions.includes('Ingredient added') && ingActions.includes('Ingredient edited'), 'ingredient changes are written to the activity log');
+
+  /* Recipes */
+  await put('rp1', 20); await put('rp2', 20);
+  check((await DB.get('recipes', 'rp1')) === undefined, 'a product starts without a recipe');
+  const recipe = await Recipes.save('rp1', [{ingredientId:rice.id, qty:0.125}, {ingredientId:eggs.id, qty:2}]);
+  same([recipe.lines.map(l => [l.qty, l.unit]), recipe.ingredientIds.length], [[[0.125, 'kg'], [2, 'pc']], 2], 'recipe keeps quantities and takes the unit from the ingredient');
+  same(Recipes.problem(await DB.get('recipes', 'rp1'), new Map((await DB.all('ingredients')).map(i => [i.id, i]))), '', 'a saved recipe passes the consistency check');
+  const lineOf = (ingredientId, qty) => ({ingredientId, qty});
+  await fails(() => Recipes.save('missing', [lineOf(rice.id, 1)]), 'recipe for a missing product is refused');
+  await fails(() => Recipes.save('rp2', []), 'recipe without ingredients is refused');
+  await fails(() => Recipes.save('rp2', [lineOf('nope', 1)]), 'recipe with an unknown ingredient is refused');
+  await fails(() => Recipes.save('rp2', [lineOf(rice.id, 1), lineOf(rice.id, 2)]), 'same ingredient twice is refused');
+  for (const qty of [0, -1, 1.2345, NaN, '2', 1e7]) await fails(() => Recipes.save('rp2', [lineOf(rice.id, qty)]), `invalid recipe quantity refused: ${String(qty)}`);
+  check((await DB.get('recipes', 'rp2')) === undefined, 'refused recipes were not saved');
+  await fails(() => Ingredients.save({id:rice.id, name:'Rice', unit:'g', stock:0}), 'unit cannot change while a recipe uses the ingredient');
+  const salt = await Ingredients.save({name:'Salt', unit:'kg', stock:1});
+  same((await Ingredients.save({id:salt.id, name:'Salt', unit:'g', stock:0})).unit, 'g', 'unit can change when no recipe uses the ingredient');
+  const archivedOne = await Ingredients.save({id:salt.id, name:'Salt', unit:'g', archived:true});
+  await fails(() => Recipes.save('rp2', [lineOf(archivedOne.id, 1)]), 'archived ingredient cannot be added to a recipe');
+  check((await Recipes.save('rp1', [lineOf(rice.id, 0.2)])).lines.length === 1, 'a recipe can be edited');
+  App.user = cashier;
+  await fails(() => Recipes.save('rp2', [lineOf(rice.id, 1)]), 'cashier cannot save recipes');
+  await fails(() => Recipes.remove('rp1'), 'cashier cannot remove recipes');
+  App.user = admin;
+  const stockBeforeSale = (await DB.all('ingredients')).map(i => [i.id, i.stock]).sort().join();
+  const recipeSale = await save({items:[{productId:'rp1', name:'Item rp1', qty:2, price:1000}], total:2000});
+  same([(await prod('rp1')).stock, (await DB.all('ingredients')).map(i => [i.id, i.stock]).sort().join() === stockBeforeSale], [18, true],
+    'selling a product with a recipe still takes product stock and does not touch ingredient stock yet');
+  const plain = await save({items:[{productId:'rp2', name:'Item rp2', qty:1, price:1000}], total:1000});
+  same((await prod('rp2')).stock, 19, 'a product without a recipe sells exactly as before');
+  await Recipes.remove('rp1');
+  check((await DB.get('recipes', 'rp1')) === undefined && (await prod('rp1')) !== undefined, 'removing a recipe leaves the product');
+  await fails(() => Recipes.remove('rp1'), 'removing a recipe twice is refused');
+  await Recipes.save('rp1', [lineOf(eggs.id, 3)]);
+  await Products.remove('rp1');
+  check((await DB.get('recipes', 'rp1')) === undefined, 'deleting a product also removes its recipe');
+  const badRecipe = {productId:'rp2', lines:[{ingredientId:rice.id, qty:1, unit:'g'}], ingredientIds:[rice.id]};
+  check(Recipes.problem(badRecipe, new Map([[rice.id, rice]])) !== '', 'consistency check catches a unit that does not match the ingredient');
+
+  /* Backup and restore with ingredients and recipes */
+  await Recipes.save('rp2', [lineOf(rice.id, 0.25), lineOf(oil.id, 0.05)]);
+  const snapshot = await Backup.create();
+  same([snapshot.version, snapshot.ingredients.length, snapshot.recipes.length], [Backup.VERSION, 4, 1], 'backup contains ingredients and recipes');
+  const goodBackup = Backup.parse(JSON.stringify(snapshot));
+  same([goodBackup.data.ingredients.length, goodBackup.data.recipes.length], [4, 1], 'backup with ingredients and recipes passes validation');
+  same(goodBackup.data.products.find(p => p.id === 'q02').reserved, 10, 'held stock is kept in the backup');
+  const older = JSON.parse(JSON.stringify(snapshot)); older.version = 4; delete older.ingredients; delete older.recipes;
+  same([Backup.parse(JSON.stringify(older)).data.ingredients.length, Backup.parse(JSON.stringify(older)).data.recipes.length], [0, 0], 'version 4 backups (before ingredients) still restore');
+  const tamper = (label, change) => { const copy = JSON.parse(JSON.stringify(snapshot)); change(copy); return fails(() => Backup.parse(JSON.stringify(copy)), `backup refused: ${label}`); };
+  await tamper('recipe uses an unknown ingredient', b => { b.recipes[0].lines[0].ingredientId = 'ghost'; });
+  await tamper('recipe for a missing product', b => { b.recipes[0].productId = 'ghost'; });
+  await tamper('recipe unit differs from the ingredient', b => { b.recipes[0].lines[0].unit = 'g'; });
+  await tamper('recipe with a bad quantity', b => { b.recipes[0].lines[0].qty = -1; });
+  await tamper('recipe list does not match its lines', b => { b.recipes[0].ingredientIds = ['ghost']; });
+  await tamper('two recipes for one product', b => { b.recipes.push(JSON.parse(JSON.stringify(b.recipes[0]))); });
+  await tamper('ingredient with negative stock', b => { b.ingredients[0].stock = -1; });
+  await tamper('ingredient with an unknown unit', b => { b.ingredients[0].unit = 'lb'; });
+  await tamper('duplicate ingredient names', b => { const copy = {...b.ingredients[0], id:'ing-copy'}; b.ingredients.push(copy); });
+  await tamper('duplicate ingredient ids', b => { b.ingredients.push({...b.ingredients[0]}); });
+  await tamper('ingredient name that does not match its key', b => { b.ingredients[0].nameKey = 'something else'; });
+
+  /* A restore that fails halfway must leave the current data exactly as it was */
+  const stores = ['sales', 'products', 'ingredients', 'recipes', 'users', 'activity', 'refunds'];
+  const state = async () => JSON.stringify(await Promise.all(stores.map(async n => (await DB.all(n)).sort((a, b) => String(a.id || a.productId).localeCompare(String(b.id || b.productId))))));
+  const beforeRestore = await state();
+  const broken = Backup.parse(JSON.stringify(snapshot)).data;
+  broken.ingredients = [broken.ingredients[0], {...broken.ingredients[0], id:'ing-dup'}]; /* skips validation on purpose: the database must still refuse it */
+  await fails(() => Backup.restore(broken), 'a restore the database rejects fails as a whole');
+  check(await state() === beforeRestore, 'a failed restore leaves every existing record untouched');
+
+  /* A good restore brings back the backed-up state, held stock included */
+  await Ingredients.save({name:'Tinapa', unit:'pc', stock:4});
+  await Backup.restore(goodBackup.data);
+  const restored = await DB.all('ingredients');
+  same([restored.length, (await DB.all('recipes')).length, restored.some(i => i.name === 'Tinapa')], [4, 1, false], 'restore returns ingredients and recipes to the backed-up state');
+  same([(await prod('q02')).reserved, (await DB.all('sales')).filter(x => x.status === 'pending' && x.reserved).length > 0], [10, true], 'restore keeps held stock and pending holds');
+  const afterRestore = await Recipes.save('rp2', [lineOf(rice.id, 0.3)]);
+  check(afterRestore.lines[0].qty === 0.3, 'recipes can be edited after a restore');
 }
 
 main().catch(e => { failed++; lines.push('FAIL crashed: ' + (e.stack || e)); }).finally(() => {
