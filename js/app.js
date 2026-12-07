@@ -3,11 +3,26 @@ const NAV = [['dashboard','home','Dashboard'], ['pos','cart','POS'], ['history',
 const MORE = [['products','Products',true,'box'], ['inventory','Inventory',false,'clipboard'], ['ingredients','Ingredients',true,'dine'], ['closing','Cash closing',false,'banknote'],['expenses','Expenses',true,'wallet'],
   ['reports','Sales reports',true,'chart'], ['users','Users',true,'users'], ['activity','Activity log',true,'history'], ['settings','Settings & backup',true,'settings']];
 
+/* Install as an app: Chrome offers the install prompt once, so it is kept for the More screen */
+App.installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); App.installPrompt = event; if (App.route === 'more') App.render(); });
+window.addEventListener('appinstalled', () => { App.installPrompt = null; toast("J's Kitchen was installed."); if (App.route === 'more') App.render(); });
+App.install = async () => {
+  const offer = App.installPrompt;
+  if (!offer) return;
+  App.installPrompt = null;
+  offer.prompt();
+  await offer.userChoice;
+  App.render();
+};
+
 Views.more = function (root) {
   root.innerHTML = `<h2>More</h2><div class="panel">${MORE.filter(([, , adminOnly]) => !adminOnly || Auth.isAdmin())
     .map(([route, label, , name]) => `<button class="line" data-act="go" data-id="${route}">${icon(name)}<span class="grow">${label}</span></button>`).join('')}
-    <button class="line" data-act="password">${icon('key')}<span class="grow">Change my password</span></button></div>`;
-  actions(root, {go: ({id}) => App.go(id), password: Auth.changePassword});
+    <button class="line" data-act="password">${icon('key')}<span class="grow">Change my password</span></button>
+    ${App.installPrompt ? `<button class="line" data-act="install">${icon('download')}<span class="grow">Install app</span></button>` : ''}</div>
+    <p class="muted">${App.installed() ? 'Running as an installed app.' : App.installPrompt ? 'Installing puts the app on this device, in its own window.' : 'To install, use your browser menu and choose "Install app" or "Add to Home screen".'}</p>`;
+  actions(root, {go: ({id}) => App.go(id), password: Auth.changePassword, install: App.install});
 };
 
 App.go = function (route) {
@@ -26,6 +41,12 @@ App.render = async function () {
   const saved = await DB.get('users', App.user.id);
   if (!saved || !saved.active) return Auth.logout();
   App.user = saved;
+  /* Opened from an app shortcut (New sale, Transactions): go there once, even after the login screen */
+  if (App.wanted) {
+    const wanted = App.wanted;
+    App.wanted = null;
+    if (location.hash !== '#' + wanted) return App.go(wanted);
+  }
   const route = location.hash.slice(1);
   App.route = Object.hasOwn(Views, route) ? route : 'dashboard';
   $('who').textContent = `${shortName(App.user.name)} (${App.user.role})`;
@@ -43,6 +64,7 @@ App.render = async function () {
 };
 
 (async function start() {
+  App.wanted = ['pos','history'].includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
   $('logoutBtn').innerHTML = icon('logout');
   $('logoutBtn').onclick = Auth.logout;
   document.querySelector('.skip').onclick = e => { e.preventDefault(); $('view').focus(); };

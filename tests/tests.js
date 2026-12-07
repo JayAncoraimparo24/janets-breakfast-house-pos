@@ -144,6 +144,22 @@ async function main() {
   check(Receipts.rows([], []).includes('class="empty"') && Receipts.rows([], []).includes('No transactions found'), 'empty history says what to do');
   check(!!ICONS.down, 'icons still load');
 
+  /* Phase 6A: installable app */
+  const fetchFresh = url => fetch(url, {cache:'no-store'});
+  const app = await (await fetchFresh('../manifest.json')).json();
+  same([app.id, app.start_url, app.scope, app.display], ['./', './index.html', './', 'standalone'], 'manifest has id, start page, scope and standalone display');
+  check(!!app.name && !!app.short_name && app.short_name.length <= 14 && !!app.description, 'manifest has names and a description');
+  const sizeOf = src => new Promise(resolve => { const img = new Image(); img.onload = () => resolve(`${img.naturalWidth}x${img.naturalHeight}`); img.onerror = () => resolve('missing'); img.src = '../' + src; });
+  for (const entry of app.icons) same(await sizeOf(entry.src), entry.sizes, `icon ${entry.src} exists at ${entry.sizes}`);
+  same(['192x192', '512x512'].map(size => ['any', 'maskable'].every(purpose => app.icons.some(i => i.sizes === size && i.purpose === purpose))), [true, true], 'plain and maskable icons at 192 and 512');
+  check(app.shortcuts.every(s => s.url.startsWith('./index.html#')), 'shortcuts open pages inside the app');
+  const html = await (await fetchFresh('../index.html')).text();
+  check(html.includes('rel="manifest"') && html.includes('rel="apple-touch-icon"') && html.includes('viewport-fit=cover'), 'page links the manifest and phone icons');
+  check(html.includes("default-src 'self'"), 'content security policy is unchanged');
+  const css = await (await fetchFresh('../css/style.css')).text(), appCode = await (await fetchFresh('../js/app.js')).text();
+  check(css.includes('body:has(#topbar[hidden]) .skip{display:none}'), 'skip link is hidden on the login screen');
+  check(appCode.includes('App.wanted') && app.shortcuts.every(s => appCode.includes(`'${s.url.split('#')[1]}'`)), 'every app shortcut is remembered through the login');
+
   /* G. Cash closing */
   const day = '2031-03-05', at = day + 'T09:00:00';
   const iso = new Date(at).toISOString();

@@ -336,3 +336,20 @@ h2{font-size:24px;font-weight:700}
 .badge.paid{color:#1b5e20}
 .badge.pending{color:#6b4000}
 :root[data-theme=dark] .badge.pending{color:var(--warn)}
+
+/* =====================================================================
+   Phase 6A: installed app and touch devices
+   ===================================================================== */
+/* No accidental pull-to-refresh in the middle of a sale, no double tap zoom or grey tap flash */
+html{overscroll-behavior-y:contain}
+button,.btn,label.check{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+
+/* Installed app: keep clear of the phone's notch and rounded corners */
+@media (display-mode:standalone){
+  header{top:calc(10px + env(safe-area-inset-top));margin-top:calc(10px + env(safe-area-inset-top))}
+  main{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+  button,nav{-webkit-user-select:none;user-select:none}
+}
+
+/* The login screen has nothing to skip, so the skip link stays out of the way there */
+body:has(#topbar[hidden]) .skip{display:none}

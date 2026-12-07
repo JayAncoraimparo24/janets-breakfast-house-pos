@@ -70,6 +70,11 @@ Lahat ng data ay nasa browser ng device na ito. Ang taong may DevTools o pisikal
   - Sinuri ang kulay ng teksto sa light at dark (hindi bababa sa 4.5:1).
   - Ang mga walang laman na listahan ay may malinaw na mensahe, at may "Loading..." sa paglipat ng screen.
 
+## Pag-install bilang app (Phase 6A)
+- Sa Chrome: More > "Install app" (lumalabas kapag inaalok ng browser), o ang menu ng browser > "Install app" / "Add to Home screen". Kailangan ng `localhost` o HTTPS.
+- May shortcut na "New sale" at "Transactions", at may icon na hindi napuputol sa Android.
+- Hiwalay pa rin ang data ng bawat device; wala pang sync.
+
 ## Pagsubok
 Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html`. Gumagamit ito ng sariling test database, kaya hindi ginagalaw ang data ng shop.
 
@@ -78,6 +83,6 @@ Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html
 - Basic na proteksyon lang ang login dahil nasa browser ang lahat.
 - Para ma-install sa phone, kailangang i-host sa HTTPS.
 - Ang cost ay buong centavos kada unit; kung mas maliit sa 1 centavo kada unit, ilagay ang cost sa mas malaking unit (hal. kada kg).
-- Ang offline mode (service worker) ay hindi pa nasusubukan sa totoong Chrome. Dahil dito, ang offline na kopya ng app ay maaaring luma pa kaysa sa mga pagbabago sa itsura ng Phase 5 hanggang maayos ito sa Phase 6.
+- Ang service worker at pag-install ay nasubukan sa totoong Chrome sa laptop, pero hindi pa sa phone; ang offline na pagbebenta ay hindi pa nasusubukan nang buo (tingnan ang `docs/PHASE6A-TESTING.md`). Network-first ang service worker, kaya ang offline na kopya ay ang huling na-load habang online.
 - Ang layout at accessibility ay sinuri sa isang emulated na browser (375, 768, 1024 at 1440px) at sa sariling script. Hindi pa ito nasusubukan sa totoong phone o tablet, sa screen reader (NVDA, VoiceOver, TalkBack), o sa Lighthouse o axe.
 - Para sa cloud sync sa hinaharap: dumadaan ang data sa `js/database.js`.
