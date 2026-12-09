@@ -151,6 +151,15 @@ const Sync = {
       }});
   },
 
+  /* Before a change that moves stock, take in what the other devices already did. This keeps the same order
+     from being confirmed, cancelled or refunded twice. It never blocks the cashier for more than a few seconds. */
+  async fresh() {
+    if (!DB.syncOn || navigator.onLine === false) return;
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    for (let i = 0; i < 40 && Sync.running; i++) await wait(100);
+    await Promise.race([Sync.run(), wait(4000)]);
+  },
+
   async start() {
     await Sync.load();
     DB.onQueued = () => { clearTimeout(Sync.timer); Sync.timer = setTimeout(Sync.run, 1500); };

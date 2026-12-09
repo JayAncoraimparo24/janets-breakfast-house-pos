@@ -18,6 +18,7 @@ const Refunds = {
     reason = (reason || '').trim();
     if (!reason) throw new Error('Write the reason for the refund.');
     if (!Payments.METHODS.includes(method)) throw new Error('Choose how the money was returned.');
+    await Sync.fresh();
     if (!Number.isInteger(amount) || amount <= 0) throw new Error('Refund amount must be more than zero.');
     return DB.tx(['sales','refunds','products','logs','activity','ingredients','ingredientLogs'], async s => {
       const sale = await DB.req(s('sales').get(saleId));

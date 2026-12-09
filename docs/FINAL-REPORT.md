@@ -7,7 +7,7 @@ Petsa: 2026-12-09. Branch: `feature/full-pos-system`. Hindi pa naka-merge sa `ma
 - Pagsasabay ng laptop at cellphone gamit ang Supabase Free plan (Phase 6C): dalawang direksyon, offline, "Sign in again", at pag-ulit ng record na hindi nasave.
 
 ## Bahagyang nakumpleto (Partial)
-- **Sync**: hindi pa ayos ang dobleng pag-confirm ng iisang pending na benta sa dalawang device (maaaring dalawang beses mabawasan ang stock). Hindi sini-sync ang login, larawan ng produkto, QR, proofs at counters.
+- **Sync**: ayos na ang dobleng pag-confirm, pag-cancel at pag-refund kapag online (kumukuha muna ng pinakabago). Hindi pa ayos kapag parehong offline ang dalawang device sa iisang benta (maaaring dalawang beses mabawasan ang stock). Hindi sini-sync ang login, larawan ng produkto, QR, proofs at counters.
 - **Accessibility at responsiveness**: sinuri sa emulated na browser at sa sariling script, hindi sa screen reader o Lighthouse/axe.
 
 ## Mga bug na naayos (ngayong Phase 6)
@@ -64,7 +64,7 @@ Petsa: 2026-12-09. Branch: `feature/full-pos-system`. Hindi pa naka-merge sa `ma
 - A `tests/tests.js`
 
 ## Mga pagsubok na pumasa
-- Awtomatiko (`tests/run.html`, patakbuhin ko ngayong araw): **510 pumasa, 0 bumagsak**. Sakop ang login at roles, produkto, order, cash at GCash na bayad, sukli, status ng order, history at filter, refund, kaibahan ng transaction number, sales at expense, inventory, costing, closing, backup at restore, activity log, mga file ng PWA at service worker, at ang logic ng sync (gamit ang pretend na server).
+- Awtomatiko (`tests/run.html`, patakbuhin ko ngayong araw): **512 pumasa, 0 bumagsak**. Sakop ang login at roles, produkto, order, cash at GCash na bayad, sukli, status ng order, history at filter, refund, kaibahan ng transaction number, sales at expense, inventory, costing, closing, backup at restore, activity log, mga file ng PWA at service worker, at ang logic ng sync (gamit ang pretend na server).
 - Totoong device (sinabi ng user; hindi ko nakita ang screen ng cellphone): pag-install at pagbukas ng app sa Chrome ng laptop at cellphone, pagbukas sa airplane mode, sync na dalawang direksyon, benta sa cellphone habang offline na nag-sync pagbalik ng signal, pagpapalit ng shop account at "Sign in again" sa dalawang device.
 - Server: ang anonymous na kahilingan ay tinanggihan (401), at ang headers ay nasuri sa live na link.
 
@@ -82,7 +82,7 @@ Petsa: 2026-12-09. Branch: `feature/full-pos-system`. Hindi pa naka-merge sa `ma
 - Pagsusuri ng code (nakita ko lang): walang `console`, `debugger`, TODO, `eval` o panlabas na dependency sa `js/`; lahat ng file sa `js/` ay nasa `index.html`; walang magkaparehong pangalan ng function sa iba't ibang file. Hindi ako gumamit ng tool para sa unused variables o buong pagsusuri ng duplicated logic, kaya hindi ito masasabing kumpleto. Ang mga ulit na selector sa CSS ay malamang na mga media query at hindi sinuri isa-isa.
 
 ## Natitirang isyu
-1. Dobleng pag-confirm ng pending na benta sa dalawang device (kailangan ng pagbabago sa `database.js` na protektado, at SQL migration).
+1. Dobleng galaw sa iisang benta kapag parehong offline ang dalawang device (kailangan ng pagbabago sa `database.js` na protektado, at SQL migration).
 2. Palitan ang database password ng Supabase (lumabas sa screenshot habang sinusubukan). Ang shop account password ay napalitan na.
 3. Burahin ang test na produkto at test na benta sa totoong data kung may natitira pa.
 4. Walang automatic backup ang Supabase Free plan; magbackup araw-araw.

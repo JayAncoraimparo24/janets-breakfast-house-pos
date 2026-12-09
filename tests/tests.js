@@ -1159,6 +1159,20 @@ async function main() {
   same([kept, /Could not save 1/.test(firstError), (await DB.get('syncMeta', 'skipped')).rows.length, !!(await DB.get('ingredients', 'ing-6e-copy')), Sync.error], [1, true, 0, true, ''], 'a shared record that could not be saved is kept and saved on the next sync');
   await DB.tx(['ingredients'], s => { s('ingredients').delete('ing-6e-copy'); }, {local:true});
   await Sync.disconnect();
+
+  /* An order that another device already confirmed cannot be confirmed again here */
+  let saleRows = [];
+  Sync.fetch = async (url, options) => ({ok:true, text:async () => JSON.stringify(
+    url.includes('grant_type=password') ? {access_token:'a4', refresh_token:'b4', expires_in:3600}
+    : url.includes('seq=gt') ? saleRows : options.body ? null : [])});
+  await Sync.connect({email:'shop@example.com', password:'pretend-password', main:true});
+  const pendingSale = {...makeSale(), id:'sale-6e', number:'JBH-6E-TEST', status:'pending', reserved:false};
+  await DB.tx(['sales'], s => { s('sales').add(pendingSale); }, {local:true});
+  saleRows = [{store:'sales', id:'sale-6e', data:{...pendingSale, status:'paid'}, deleted:false, seq:9}];
+  await fails(() => Payments.confirm('sale-6e'), 'a sale another device already confirmed cannot be confirmed again here');
+  same((await DB.get('sales', 'sale-6e')).status, 'paid', 'the other device result is taken in before confirming');
+  await DB.tx(['sales'], s => { s('sales').delete('sale-6e'); }, {local:true});
+  await Sync.disconnect();
   App.user = realUser; App.render = realRender;
 }
 

@@ -29,6 +29,7 @@ const Payments = {
   },
 
   async confirm(id) {
+    await Sync.fresh();
     return DB.tx(['sales','products','logs','activity','ingredients','ingredientLogs'], async s => {
       const sale = await DB.req(s('sales').get(id));
       if (!sale || sale.status !== 'pending') throw new Error('This sale is not pending.');
@@ -51,6 +52,7 @@ const Payments = {
     Auth.requireAdmin();
     reason = (reason || '').trim();
     if (!reason) throw new Error('Write the reason for cancelling.');
+    await Sync.fresh();
     await DB.tx(['sales','products','logs','activity','refunds','ingredients','ingredientLogs'], async s => {
       const sale = await DB.req(s('sales').get(id));
       if (!sale || sale.status === 'cancelled') throw new Error('This sale cannot be cancelled.');
