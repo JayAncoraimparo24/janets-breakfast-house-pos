@@ -1140,6 +1140,25 @@ async function main() {
   const newLink = await Sync.link();
   same([expiredState, Sync.expired, Sync.error, newLink.cursor >= 7, newLink.letter], [[true, true], false, '', true, ''], 'a device whose shop sign-in expired signs in again and keeps its place');
   await Sync.disconnect();
+
+  /* A shared record this device cannot save is kept and tried again, never lost */
+  let serverRows = [];
+  Sync.fetch = async (url, options) => ({ok:true, text:async () => JSON.stringify(
+    url.includes('grant_type=password') ? {access_token:'a3', refresh_token:'b3', expires_in:3600}
+    : url.includes('seq=gt') ? serverRows : options.body ? null : [])});
+  await Sync.connect({email:'shop@example.com', password:'pretend-password', main:true});
+  await Ingredients.save({name:'Six Rice', unit:'kg', stock:1});
+  const sixRice = (await DB.all('ingredients')).find(i => i.name === 'Six Rice');
+  serverRows = [{store:'ingredients', id:'ing-6e-copy', data:{...sixRice, id:'ing-6e-copy'}, deleted:false, seq:1}];
+  await Sync.run();
+  const kept = (await DB.get('syncMeta', 'skipped'))?.rows.length;
+  const firstError = Sync.error;
+  await DB.tx(['ingredients'], s => { s('ingredients').delete(sixRice.id); }, {local:true});
+  serverRows = [];
+  await Sync.run();
+  same([kept, /Could not save 1/.test(firstError), (await DB.get('syncMeta', 'skipped')).rows.length, !!(await DB.get('ingredients', 'ing-6e-copy')), Sync.error], [1, true, 0, true, ''], 'a shared record that could not be saved is kept and saved on the next sync');
+  await DB.tx(['ingredients'], s => { s('ingredients').delete('ing-6e-copy'); }, {local:true});
+  await Sync.disconnect();
   App.user = realUser; App.render = realRender;
 }
 

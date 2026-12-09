@@ -77,26 +77,34 @@ const Sync = {
   },
 
   async pull(link) {
-    const changed = [], failed = [];
+    const changed = [];
+    /* A shared record this device could not save is kept and tried again every time, so it is never silently lost */
+    const skipped = new Map(((await DB.get('syncMeta', 'skipped'))?.rows || []).map(row => [row.store + '/' + row.id, row]));
+    const apply = async row => {
+      const mark = row.store + '/' + row.id;
+      try {
+        await DB.tx([row.store, 'outbox'], async s => {
+          /* A change made here and not yet sent wins for now; the merged result comes back after sending */
+          if ((await DB.req(s('outbox').getAll())).some(op => op.store === row.store && op.key === row.id)) return;
+          if (row.deleted) s(row.store).delete(row.id);
+          else s(row.store).put(row.data);
+          changed.push(row);
+        }, {local:true});
+        skipped.delete(mark);
+      } catch (error) { skipped.set(mark, {...row, label:`${row.store} ${row.data?.name || row.data?.number || row.id}`}); }
+    };
+    for (const row of [...skipped.values()]) await apply(row);
     for (;;) {
       const rows = await Sync.api(`/rest/v1/pos_records?select=store,id,data,deleted,seq&seq=gt.${link.cursor}&order=seq&limit=500`, {token:await Sync.token(link)});
       for (const row of rows) {
         link.cursor = row.seq;
-        if (!DB.synced.includes(row.store)) continue;
-        try {
-          await DB.tx([row.store, 'outbox'], async s => {
-            /* A change made here and not yet sent wins for now; the merged result comes back after sending */
-            if ((await DB.req(s('outbox').getAll())).some(op => op.store === row.store && op.key === row.id)) return;
-            if (row.deleted) s(row.store).delete(row.id);
-            else s(row.store).put(row.data);
-            changed.push(row);
-          }, {local:true});
-        } catch (error) { failed.push(`${row.store} ${row.data?.name || row.data?.number || row.id}`); }
+        if (DB.synced.includes(row.store)) await apply(row);
       }
       await Sync.save(link);
       if (rows.length < 500) break;
     }
-    if (failed.length) throw new Error(`Could not save ${failed.length} shared record(s): ${failed.slice(0, 3).join(', ')}. An Admin should check for duplicate names.`);
+    await DB.put('syncMeta', {key:'skipped', rows:[...skipped.values()]});
+    if (skipped.size) throw new Error(`Could not save ${skipped.size} shared record(s): ${[...skipped.values()].slice(0, 3).map(row => row.label).join(', ')}. They stay on the server and are tried again on every sync. An Admin should check for duplicate names.`);
     return changed;
   },
 

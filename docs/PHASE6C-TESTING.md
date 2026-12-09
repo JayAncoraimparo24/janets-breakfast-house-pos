@@ -3,7 +3,7 @@
 Petsa: 2026-12-09. Backend: Supabase Free plan (2 active projects, 500 MB database, 5 GB egress; napo-pause pagkalipas ng 1 linggong walang gamit; walang automatic backup). Walang binili.
 
 ## Awtomatikong pagsubok
-- `tests/run.html`: 509 pumasa, 0 bumagsak. Kasama ang outbox, delta ng stock, numero ng transaksyon ng additional device, restore na nagdidiskonekta, ang buong Connect form, at "Sign in again". Gumagamit ang mga ito ng pretend na server, hindi ng totoong Supabase.
+- `tests/run.html`: 510 pumasa, 0 bumagsak. Kasama ang outbox, delta ng stock, numero ng transaksyon ng additional device, restore na nagdidiskonekta, ang buong Connect form, at "Sign in again". Gumagamit ang mga ito ng pretend na server, hindi ng totoong Supabase.
 
 ## Totoong pagsubok (sinabi ng user na pumasa; hindi ko nakita ang mga screen ng cellphone)
 | Pagsubok | Resulta |
@@ -26,8 +26,8 @@ Petsa: 2026-12-09. Backend: Supabase Free plan (2 active projects, 500 MB databa
 - Pagkatapos mabura at magawang muli ang shop user, "Invalid Refresh Token" ang lumabas: nagdagdag ng "Sign in again".
 
 ## Hindi pa nasusubukan / mga tapat na limitasyon
-- Dalawang device na sabay na nag-confirm o nag-cancel ng iisang pending na benta: last-write-wins ang benta, kaya maaaring dalawang beses mabawasan ang stock. Dapat iwasan hanggang maayos.
-- Kapag hindi mase-save ang isang record sa pull (hal. dobleng pangalan ng ingredient), umuusad pa rin ang cursor; hindi pa ito nahahawakan.
+- Dalawang device na sabay (o offline) na nag-confirm o nag-cancel ng iisang pending na benta: last-write-wins ang benta, kaya maaaring dalawang beses mabawasan ang stock. HINDI PA AYOS; kailangan ng pagbabago sa database.js (protektado) at SQL migration, kaya ipinagpaliban. Iwasan: huwag i-confirm ang iisang pending na benta sa dalawang device.
+- Kapag hindi mase-save ang isang record sa pull (hal. dobleng pangalan ng ingredient), itinatago ito sa device at sinusubukan ulit sa bawat sync; may babala sa Settings. May test na (510 pumasa).
 - Hindi sini-sync: users/login, larawan ng produkto, QR code, proofs, counters.
 - Walang load test; hindi sinukat ang dami ng sabay-sabay na user. Walang rate limit sa server maliban sa mga default ng Supabase Auth.
 - Dalawang device lang ang nasubukan (laptop at isang cellphone). Hindi nasubukan ang pag-migrate pabalik sa lumang version ng app: kapag version 8 na ang IndexedDB, hindi na ito mabubuksan ng lumang kopya.
