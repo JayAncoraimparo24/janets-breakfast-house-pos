@@ -1173,6 +1173,32 @@ async function main() {
   same((await DB.get('sales', 'sale-6e')).status, 'paid', 'the other device result is taken in before confirming');
   await DB.tx(['sales'], s => { s('sales').delete('sale-6e'); }, {local:true});
   await Sync.disconnect();
+
+  /* Sales forecast: reads data only, counts sales like Reports */
+  const fcPaidOn = (day, total) => ({status:'paid', paidAt:day + 'T10:00:00', total, method:'Cash', items:[]});
+  const fcTrend = Array.from({length:20}, (_, i) => fcPaidOn(Forecast.addDays('2026-03-01', i), 1000 + 100 * i));
+  const fcLine = Forecast.predict(fcTrend, [], '2026-03-21');
+  same([fcLine.ready, fcLine.slope, Math.round(fcLine.r2 * 1000) / 1000, fcLine.forecast.length, fcLine.forecast[0].date, fcLine.forecast[0].net],
+    [true, 100, 1, 7, '2026-03-21', 3000], 'a straight sales trend is forecast exactly');
+  same(Forecast.predict(fcTrend.slice(0, 10), [], '2026-03-11').ready, false, 'a forecast is not made from less than 14 days of history');
+  const fcMixed = [...fcTrend, {...fcPaidOn('2026-03-05', 99999), status:'cancelled'}, {...fcPaidOn('2026-03-06', 99999), status:'pending'}];
+  same(Forecast.daily(fcMixed, [], '2026-03-20'), Forecast.daily(fcTrend, [], '2026-03-20'), 'cancelled and pending sales are not counted in the forecast');
+  const fcRefunded = Forecast.daily(fcTrend, [{date:'2026-03-05T12:00:00', amount:300}], '2026-03-20').find(d => d.date === '2026-03-05').net;
+  same(fcRefunded, 1000 + 100 * 4 - 300, 'refunds come off the day they were returned');
+  same(Forecast.daily([fcPaidOn('2026-03-01', 500), fcPaidOn('2026-03-04', 700)], [], '2026-03-04').map(d => d.net), [500, 0, 0, 700], 'days without sales count as zero');
+  const fcFalling = Array.from({length:20}, (_, i) => fcPaidOn(Forecast.addDays('2026-03-01', i), 3000 - 140 * i));
+  const fcDown = Forecast.predict(fcFalling, [], '2026-03-21');
+  same([fcDown.forecast.every(d => d.net >= 0), fcDown.forecast[6].net, fcDown.slope], [true, 0, -140], 'a falling trend never forecasts below zero');
+  const fcRange = ['2026-03-05', '2026-03-12'], fcRefundList = [{date:'2026-03-07T09:00:00', amount:250}];
+  same(Forecast.daily(fcMixed, fcRefundList, '2026-03-20').filter(d => Reports.inRange(d.date, fcRange)).reduce((t, d) => t + d.net, 0),
+    Reports.summary(fcMixed, [], fcRange, fcRefundList).netSales, 'the daily figures add up to the Reports net sales');
+  const insightsRoot = document.createElement('div');
+  await Views.insights(insightsRoot);
+  check(insightsRoot.textContent.includes('Sales forecast'), 'the forecast page opens for an Admin');
+  const adminNow = App.user;
+  App.user = {id:'cs', name:'Cashier', role:'cashier', active:true};
+  await fails(() => Views.insights(document.createElement('div')), 'a cashier cannot open the forecast page');
+  App.user = adminNow;
   App.user = realUser; App.render = realRender;
 }
 

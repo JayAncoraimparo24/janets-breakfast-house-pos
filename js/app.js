@@ -1,7 +1,7 @@
 'use strict';
 const NAV = [['dashboard','home','Dashboard'], ['pos','cart','POS'], ['history','receipt','History'], ['more','menu','More']];
 const MORE = [['products','Products',true,'box'], ['inventory','Inventory',false,'clipboard'], ['ingredients','Ingredients',true,'dine'], ['closing','Cash closing',false,'banknote'],['expenses','Expenses',true,'wallet'],
-  ['reports','Sales reports',true,'chart'], ['users','Users',true,'users'], ['activity','Activity log',true,'history'], ['settings','Settings & backup',true,'settings']];
+  ['reports','Sales reports',true,'chart'], ['insights','Sales forecast',true,'chart'], ['users','Users',true,'users'], ['activity','Activity log',true,'history'], ['settings','Settings & backup',true,'settings']];
 
 /* Install as an app: Chrome offers the install prompt once, so it is kept for the More screen */
 App.installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
