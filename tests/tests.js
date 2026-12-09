@@ -172,6 +172,11 @@ async function main() {
     fakeCaches, () => Promise.reject(new Error('offline')), {origin:'https://pos.test'}, function (url) { return {url}; });
   let installing; listeners.install({waitUntil: p => { installing = p; }}); await installing;
   check(swCode.includes("'janets-pos-v28'"), 'offline cache has the new version');
+
+  /* The app asks the browser to keep its data before it opens the database */
+  const persistCode = await (await fetchFresh('../js/app.js')).text();
+  check(persistCode.includes('storage?.persist?.()') && persistCode.indexOf('storage?.persist?.()') < persistCode.indexOf('await DB.open()'), 'storage protection is requested before the database opens');
+  same(persistCode.split('storage?.persist?.()').length - 1, 1, 'storage protection is requested once');
   check(added.includes('./') && !added.includes('index.html') && app.icons.every(i => added.includes(i.src)), 'offline copy keeps the start page and every app icon');
   check((await Promise.all(added.map(f => fetchFresh('../' + f)))).every(r => r.ok), 'every file saved for offline use exists');
   const offlineOpen = async (path, mode) => {

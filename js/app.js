@@ -81,6 +81,8 @@ App.render = async function () {
   $('nav').innerHTML = NAV.map(([route, name, label]) => `<button data-route="${route}">${icon(name)}${label}</button>`).join('');
   $('nav').onclick = e => { const b = e.target.closest('button'); if (b) App.go(b.dataset.route); };
   window.onhashchange = () => { if ($('dlg').open) $('dlg').close(); window.scrollTo(0, 0); App.render(); };
+  /* Ask the browser to keep our data before anything else: without this Chrome may clear it when the phone runs low on space */
+  navigator.storage?.persist?.();
   try {
     await DB.open();
     await Sync.start();
@@ -90,7 +92,6 @@ App.render = async function () {
   } catch (error) {
     $('view').innerHTML = `<div class="panel bad">${error.friendly ? esc(error.message) : `Cannot open local storage: ${esc(error.message)} Do not use private/incognito mode.`}</div>`;
   }
-  navigator.storage?.persist?.();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http'))
     navigator.serviceWorker.register('service-worker.js').catch(() => toast('Offline mode could not be set up.'));
 })();
