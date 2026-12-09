@@ -1,9 +1,9 @@
 'use strict';
-const CACHE = 'janets-pos-v27';
+const CACHE = 'janets-pos-v28';
 /* On a weak connection, use the saved copy instead of waiting longer than this */
 const NETWORK_WAIT_MS = 4000;
 const FILES = ['./', 'manifest.json', 'css/style.css', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/icon-maskable-192.png', 'assets/icons/icon-maskable-512.png', 'assets/logo.png', 'assets/icons/favicon.png',
-  ...['database','ui','auth','images','products','inventory','ingredients','units','costing','ingredient-stock','payments','pos','receipts','reports','dashboard','orders','refunds','history','closing','exports','expenses','activity','backup','sync','app']
+  ...['database','ui','auth','images','products','inventory','ingredients','units','costing','ingredient-stock','payments','pos','receipts','reports','dashboard','orders','refunds','history','closing','exports','expenses','activity','backup','sync','forecast','assistant','app']
     .map(name => `js/${name}.js`)];
 
 self.addEventListener('install', event => {

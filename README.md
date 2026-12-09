@@ -12,7 +12,7 @@ Isang POS para sa maliit na kainan: benta (cash, GCash, GoTyme at iba pa), statu
 
 ## Istruktura ng proyekto
 - `index.html`, `css/style.css`, `manifest.json`, `service-worker.js`, `_headers`, `assets/` (logo at mga icon).
-- `js/`: `database.js` (IndexedDB), `auth.js` (login at roles), `ui.js` (dialog at helper), `app.js` (nav at simula), `products.js`, `pos.js`, `payments.js`, `orders.js`, `refunds.js`, `receipts.js`, `history.js`, `inventory.js`, `ingredients.js`, `ingredient-stock.js`, `units.js`, `costing.js`, `expenses.js`, `closing.js`, `reports.js`, `dashboard.js`, `exports.js`, `activity.js`, `images.js`, `backup.js` (backup, restore, Settings), `sync.js` (Phase 6C).
+- `js/`: `forecast.js`, `assistant.js` (tantiya at tanong-sagot), `database.js` (IndexedDB), `auth.js` (login at roles), `ui.js` (dialog at helper), `app.js` (nav at simula), `products.js`, `pos.js`, `payments.js`, `orders.js`, `refunds.js`, `receipts.js`, `history.js`, `inventory.js`, `ingredients.js`, `ingredient-stock.js`, `units.js`, `costing.js`, `expenses.js`, `closing.js`, `reports.js`, `dashboard.js`, `exports.js`, `activity.js`, `images.js`, `backup.js` (backup, restore, Settings), `sync.js` (Phase 6C).
 - `supabase/setup.sql`: ang SQL para sa shared database (patatakbuhin lang kung gagamit ng sync).
 - `tests/run.html` at `tests/tests.js`: mga awtomatikong pagsubok. `docs/`: tala ng pagsubok ng bawat phase at ang huling ulat.
 
@@ -114,6 +114,12 @@ Lahat ng data ay nasa browser ng device na ito. Ang taong may DevTools o pisikal
 - Ang outbox at syncMeta (sync) ay hindi kasama sa backup. Ang larawan ng produkto, QR at login ay kasama.
 - Ang mas bagong backup ay hindi garantisadong mabubuksan ng mas lumang bersyon ng app.
 - Ang Free plan ng Supabase ay walang automatic backup; hindi ito kapalit ng backup file.
+
+## Sales forecast at Assistant (More, Admin lang)
+- **Sales forecast** (`js/forecast.js`): linear regression (tuwid na linya) sa araw-araw na net sales (paid minus refunds, kapareho ng Reports; hindi kasama ang cancelled at pending). Tantiya para sa susunod na 7 araw. Walang ipinapakita hangga't wala pang 14 na araw na history na may benta sa 7 sa mga ito. Tantiya lang ito; hindi nito alam ang holiday, panahon o promo. Hindi nakakaalam ng weekday pattern.
+- **Assistant** (`js/assistant.js`): sumasagot sa nakatakdang mga tanong (benta, gastos, tubo, best sellers, stock, hindi pa bayad, forecast) sa pamamagitan ng keyword (English at Tagalog). Hindi ito AI; hindi nito naiintindihan ang kahit anong tanong, at ang hindi nito alam ay sasagutin ng listahan ng kaya nito.
+- Parehong nagbabasa lang, walang sine-save, gumagana offline, at walang epekto sa benta, stock, backup o sync. Ang cashier ay hindi makakagamit.
+- Walang AI service na ginamit: hindi aalis sa device ang data ng benta at walang bayad.
 
 ## Pagsubok
 Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html`. Gumagamit ito ng sariling test database, kaya hindi ginagalaw ang data ng shop.

@@ -171,7 +171,7 @@ async function main() {
     {addEventListener: (name, fn) => { listeners[name] = fn; }, skipWaiting: async () => {}},
     fakeCaches, () => Promise.reject(new Error('offline')), {origin:'https://pos.test'}, function (url) { return {url}; });
   let installing; listeners.install({waitUntil: p => { installing = p; }}); await installing;
-  check(swCode.includes("'janets-pos-v27'"), 'offline cache has the new version');
+  check(swCode.includes("'janets-pos-v28'"), 'offline cache has the new version');
   check(added.includes('./') && !added.includes('index.html') && app.icons.every(i => added.includes(i.src)), 'offline copy keeps the start page and every app icon');
   check((await Promise.all(added.map(f => fetchFresh('../' + f)))).every(r => r.ok), 'every file saved for offline use exists');
   const offlineOpen = async (path, mode) => {
@@ -1199,6 +1199,34 @@ async function main() {
   App.user = {id:'cs', name:'Cashier', role:'cashier', active:true};
   await fails(() => Views.insights(document.createElement('div')), 'a cashier cannot open the forecast page');
   App.user = adminNow;
+
+  /* Assistant: fixed questions, answered from local data */
+  same(Assistant.INTENTS.map(i => Assistant.pick(i.ask)?.id), Assistant.INTENTS.map(i => i.id), 'every suggested question is understood');
+  same([Assistant.pick('magkano ang benta ngayon?')?.id, Assistant.pick('gastos ngayon')?.id, Assistant.pick('hello'), Assistant.pick('kulang na stock')?.id],
+    ['sales', 'expenses', null, 'stock'], 'questions in Tagalog and unknown questions are handled');
+  same([Assistant.when('sales yesterday', '2026-03-21'), Assistant.when('best this month', '2026-03-21').period, Assistant.when('benta', '2026-03-21').label],
+    [{period:'day', key:'2026-03-20', label:'yesterday'}, 'month', 'today'], 'the period in a question is understood');
+  const aData = {sales:[fcPaidOn('2026-03-10', 1500), {...fcPaidOn('2026-03-10', 500), items:[{productId:'p1', name:'Egg', qty:3, price:100}]},
+      {...fcPaidOn('2026-03-10', 900), status:'pending', number:'JBH-A-001'}], expenses:[{date:'2026-03-10', amount:400}], refunds:[],
+    products:[{id:'a', name:'Rice', available:true, stock:0, reserved:0, minStock:2, archived:false}, {id:'b', name:'Old', available:true, stock:0, reserved:0, minStock:2, archived:true}],
+    ingredients:[]};
+  const askOn = (id, text = 'x') => Assistant.compose(Assistant.INTENTS.find(i => i.id === id), Assistant.when(text, '2026-03-10'), aData, '2026-03-10');
+  same(askOn('sales')[0], `Sales today: ${peso(2000)} from 2 paid order(s).`, 'sales are counted like Reports');
+  same(askOn('profit')[0], `Estimated net income today: ${peso(1600)}.`, 'profit is sales minus expenses');
+  same(askOn('best')[1], '1. Egg: 3 sold', 'the best seller is listed');
+  same(askOn('stock'), ['Rice: Out of stock'], 'stock alerts skip archived products');
+  same(askOn('pending')[0], `1 unpaid order(s), ${peso(900)} in all:`, 'unpaid orders are listed');
+  same((await Assistant.answer('hello'))[0].startsWith('I can answer questions about'), true, 'an unknown question gets a short help message');
+  same((await Assistant.answer('How much did we sell today?'))[0].startsWith('Sales today:'), true, 'the assistant answers from the real data');
+  const assistantRoot = document.createElement('div');
+  await Views.assistant(assistantRoot);
+  assistantRoot.querySelector('[data-act="ask"]').click();
+  await new Promise(r => setTimeout(r, 300));
+  check(assistantRoot.querySelectorAll('[data-act="ask"]').length === 7 && assistantRoot.querySelector('[data-log]').textContent.includes('Forecast the next 7 days'), 'tapping a question shows the answer');
+  const adminAsk = App.user;
+  App.user = {id:'cs', name:'Cashier', role:'cashier', active:true};
+  await fails(() => Assistant.answer('sales'), 'a cashier cannot use the assistant');
+  App.user = adminAsk;
   App.user = realUser; App.render = realRender;
 }
 
