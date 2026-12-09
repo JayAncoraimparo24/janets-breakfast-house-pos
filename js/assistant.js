@@ -7,15 +7,18 @@ const Assistant = {
     {id:'pending', ask:'Which orders are still unpaid?', words:['pending','unpaid','hindi pa bayad','di pa bayad']},
     {id:'stock', ask:'What is low on stock?', words:['stock','kulang','ubos','low']},
     {id:'best', ask:'What are the best sellers this week?', words:['best','top','most','pinakamabenta','popular']},
-    {id:'expenses', ask:'How much did we spend this month?', words:['expense','gastos','gastusin','spend','spent']},
+    {id:'expenses', ask:'How much did we spend this month?', words:['expense','expenses','gastos','gastusin','spend','spent']},
     {id:'profit', ask:'What is our estimated profit this week?', words:['profit','tubo','net income']},
-    {id:'sales', ask:'How much did we sell today?', words:['sale','benta','sold','sell','kita','revenue','income']}
+    {id:'sales', ask:'How much did we sell today?', words:['sale','sales','benta','sold','sell','selling','kita','revenue']}
   ],
 
-  pick(text) {
+  /* Whole words only, so "sellers" does not count as "sell" */
+  matches(intent, text) {
     const t = String(text).toLowerCase();
-    return Assistant.INTENTS.find(i => i.words.some(w => t.includes(w))) || null;
+    return intent.words.some(w => new RegExp('(^|[^a-z])' + w.replace(/ /g, '\s+') + '([^a-z]|$)').test(t));
   },
+  pick: text => Assistant.INTENTS.find(i => Assistant.matches(i, text)) || null,
+  pickAll: text => Assistant.INTENTS.filter(i => Assistant.matches(i, text)),
 
   /* today by default; yesterday, this week and this month when the question says so */
   when(text, today = dayKey()) {
@@ -57,10 +60,11 @@ const Assistant = {
 
   async answer(text) {
     Auth.requireAdmin();
-    const intent = Assistant.pick(text);
-    if (!intent) return ['I can answer questions about sales, expenses, profit, best sellers, stock, unpaid orders and the forecast. Try one of the buttons.'];
+    const intents = Assistant.pickAll(text);
+    if (!intents.length) return ['I can answer questions about sales, expenses, profit, best sellers, stock, unpaid orders and the forecast. Try one of the buttons.'];
     const [sales, expenses, refunds, products, ingredients] = await Promise.all(['sales', 'expenses', 'refunds', 'products', 'ingredients'].map(name => DB.all(name)));
-    return Assistant.compose(intent, Assistant.when(text), {sales, expenses, refunds, products, ingredients});
+    const data = {sales, expenses, refunds, products, ingredients}, when = Assistant.when(text);
+    return intents.flatMap(intent => Assistant.compose(intent, when, data));
   }
 };
 

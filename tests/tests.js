@@ -1218,6 +1218,10 @@ async function main() {
   same(askOn('pending')[0], `1 unpaid order(s), ${peso(900)} in all:`, 'unpaid orders are listed');
   same((await Assistant.answer('hello'))[0].startsWith('I can answer questions about'), true, 'an unknown question gets a short help message');
   same((await Assistant.answer('How much did we sell today?'))[0].startsWith('Sales today:'), true, 'the assistant answers from the real data');
+  const bothAnswers = (await Assistant.answer('magkano benta ngayon o gastos ngayon')).join(' | ');
+  check(bothAnswers.includes('Sales today') && bothAnswers.includes('Recorded expenses today'), 'a question about two things gets both answers');
+  same([Assistant.pickAll('What are the best sellers this week?').map(i => i.id), Assistant.pickAll('What is our estimated profit this week?').map(i => i.id)],
+    [['best'], ['profit']], 'only whole words count, so sellers is not sell');
   const assistantRoot = document.createElement('div');
   await Views.assistant(assistantRoot);
   assistantRoot.querySelector('[data-act="ask"]').click();
