@@ -1,13 +1,31 @@
 # janets-breakfast-house-pos
 Point of Sale and Store Management System for J's Kitchen (Home Cooking)
 
-## Paano patakbuhin
+## Buod ng proyekto
+Isang POS para sa maliit na kainan: benta (cash, GCash, GoTyme at iba pa), status ng order, history at filter, refund, gastos, inventory, ingredient at costing, daily cash closing, ulat (CSV at PDF), activity log, backup at restore. Gumagana sa laptop at cellphone, nai-install bilang app, gumagana offline, at puwedeng ikonekta ang dalawang device para magsabay ang data (Phase 6C).
+
+## Teknolohiya
+- HTML, CSS at vanilla JavaScript (classic scripts, walang framework, walang build step, walang panlabas na library).
+- Imbakan sa device: IndexedDB (`janets-pos`). PWA: `manifest.json` at `service-worker.js`.
+- Pagsasabay ng device: Supabase (Free plan; Postgres, Auth at row-level security). Opsyonal; gumagana ang buong POS kahit hindi ito konektado.
+- Hosting ng app: anumang static host na may HTTPS (ginamit ang Cloudflare Workers static assets; ang `_headers` ay para sa security headers).
+
+## Istruktura ng proyekto
+- `index.html`, `css/style.css`, `manifest.json`, `service-worker.js`, `_headers`, `assets/` (logo at mga icon).
+- `js/`: `database.js` (IndexedDB), `auth.js` (login at roles), `ui.js` (dialog at helper), `app.js` (nav at simula), `products.js`, `pos.js`, `payments.js`, `orders.js`, `refunds.js`, `receipts.js`, `history.js`, `inventory.js`, `ingredients.js`, `ingredient-stock.js`, `units.js`, `costing.js`, `expenses.js`, `closing.js`, `reports.js`, `dashboard.js`, `exports.js`, `activity.js`, `images.js`, `backup.js` (backup, restore, Settings), `sync.js` (Phase 6C).
+- `supabase/setup.sql`: ang SQL para sa shared database (patatakbuhin lang kung gagamit ng sync).
+- `tests/run.html` at `tests/tests.js`: mga awtomatikong pagsubok. `docs/`: tala ng pagsubok ng bawat phase at ang huling ulat.
+
+## Paano patakbuhin (local na pagbuo)
 1. Sa Windows, i-double-click ang `start-pos.bat`. Bubukas ang `http://localhost:8080`.
    Huwag isara ang itim na window habang ginagamit ang POS.
    (Puwede rin ang VS Code extension na "Live Server".)
-2. Sa unang gamit, gumawa ng Admin account. Idagdag ang cashier sa More > Users.
+2. Walang kailangang i-install na package.
 
 Gamitin palagi ang iisang address at browser. Magkakahiwalay ang data ng bawat address.
+
+## Admin account
+Sa unang gamit, "Create the Admin account": pumili ng username at password (8 karakter pataas; tingnan ang patakaran sa Seguridad). Hindi mababawi ang nakalimutang password ng Admin, kaya isulat ito. Idagdag ang cashier sa More > Users. Ang Admin lang ang may access sa produkto, stock, cancel, refund, expenses, reports, users, activity log, settings at backup.
 
 ## Database (IndexedDB `janets-pos`, version 8)
 users, products, images, qrCodes, sales, logs, expenses, days, proofs, activity, refunds, counters, closings, ingredients, recipes, ingredientLogs. Pera ay naka-centavos.
@@ -90,6 +108,13 @@ Lahat ng data ay nasa browser ng device na ito. Ang taong may DevTools o pisikal
 - Hindi sini-sync: login accounts (users), larawan ng produkto, QR codes, proofs, counters. Ang pag-restore ng backup ay nagdidiskonekta sa device para hindi mapalitan ang cloud nang hindi sinasadya.
 - Pagsubok at mga tapat na limitasyon: `docs/PHASE6C-TESTING.md`.
 
+## Backup at restore (More > Settings & backup, Admin lang)
+- **Download backup**: pipili ng password; naka-lock ang file. Hindi mababawi ang nakalimutang password ng backup, kaya isulat ito. Mag-backup araw-araw at itago ang file sa labas ng device (flash drive o cloud storage).
+- **Restore from file**: sinusuri muna ang buong file; ipinapakita ang bilang ngayon laban sa nasa backup bago palitan ang data. Pinapalitan ng restore ang data sa device, hindi pinagsasama, at idinidiskonekta nito ang device sa sync.
+- Ang outbox at syncMeta (sync) ay hindi kasama sa backup. Ang larawan ng produkto, QR at login ay kasama.
+- Ang mas bagong backup ay hindi garantisadong mabubuksan ng mas lumang bersyon ng app.
+- Ang Free plan ng Supabase ay walang automatic backup; hindi ito kapalit ng backup file.
+
 ## Pagsubok
 Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html`. Gumagamit ito ng sariling test database, kaya hindi ginagalaw ang data ng shop.
 
@@ -98,6 +123,6 @@ Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html
 - Basic na proteksyon lang ang login dahil nasa browser ang lahat.
 - Para ma-install sa phone, kailangang i-host sa HTTPS.
 - Ang cost ay buong centavos kada unit; kung mas maliit sa 1 centavo kada unit, ilagay ang cost sa mas malaking unit (hal. kada kg).
-- Ang service worker at pag-install ay nasubukan sa totoong Chrome sa laptop at (ayon sa user) sa phone; ang offline na pagbebenta ay hindi pa nasusubukan nang buo (tingnan ang `docs/PHASE6A-TESTING.md`). Network-first ang service worker, kaya ang offline na kopya ay ang huling na-load habang online.
+- Ang service worker at pag-install ay nasubukan sa totoong Chrome sa laptop at (ayon sa user) sa phone; ang offline na pagbebenta sa phone ay nasubukan (ayon sa user) at nag-sync pagbalik ng signal (tingnan ang `docs/PHASE6C-TESTING.md`). Network-first ang service worker, kaya ang offline na kopya ay ang huling na-load habang online.
 - Ang layout at accessibility ay sinuri sa isang emulated na browser (375, 768, 1024 at 1440px) at sa sariling script. Hindi pa ito nasusubukan sa totoong phone o tablet, sa screen reader (NVDA, VoiceOver, TalkBack), o sa Lighthouse o axe.
-- Para sa cloud sync sa hinaharap: dumadaan ang data sa `js/database.js`.
+- Sync (Phase 6C): ang dobleng pag-confirm o pag-cancel ng iisang pending na benta sa dalawang device ay maaaring dalawang beses magbawas ng stock (hindi pa ayos). Hindi sini-sync ang login accounts, larawan ng produkto at QR. Dalawang device lang ang nasubukan; walang load test. Tingnan ang `docs/PHASE6C-TESTING.md` at `docs/FINAL-REPORT.md`.
