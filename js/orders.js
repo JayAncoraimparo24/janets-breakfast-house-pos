@@ -21,7 +21,7 @@ const Orders = {
     const counter = (await DB.req(s('counters').get(key))) || {key, value:0};
     counter.value++;
     s('counters').put(counter);
-    return `JBH-${day}-${String(counter.value).padStart(3, '0')}`;
+    return `JBH-${day}-${DB.device}${String(counter.value).padStart(3, '0')}`;
   },
 
   /* Move an order one step forward. Cancelling goes through Payments.cancel, which needs a reason. */

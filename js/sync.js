@@ -1,0 +1,173 @@
+'use strict';
+/* Shares data between devices through Supabase. Off until a device is connected in Settings.
+   The key below is the publishable one: it is meant to be public. The rules in supabase/setup.sql protect the data. */
+const Sync = {
+  URL: 'https://guzpnxqrmicoxrsaeouz.supabase.co',
+  KEY: 'sb_publishable_dARH5zAhzarAKSZsL2QBtg_SDNHkCJq',
+  fetch: (...args) => window.fetch(...args), /* tests put a pretend server here */
+  running: false,
+  error: '',
+  at: '',
+
+  async api(path, {body, token} = {}) {
+    const response = await Sync.fetch(Sync.URL + path, {
+      method: body ? 'POST' : 'GET',
+      headers: {apikey:Sync.KEY, 'Content-Type':'application/json', ...(token ? {Authorization:'Bearer ' + token} : {})},
+      body: body && JSON.stringify(body)
+    });
+    const text = await response.text();
+    const data = text ? JSON.parse(text) : null;
+    if (!response.ok) throw new Error(data?.error_description || data?.msg || data?.message || `Server error ${response.status}`);
+    return data;
+  },
+
+  session: data => ({token:data.access_token, refresh:data.refresh_token, expires:Date.now() + (data.expires_in - 60) * 1000}),
+  link: () => DB.get('syncMeta', 'link'),
+  save: link => DB.put('syncMeta', link),
+
+  async token(link) {
+    if (Date.now() < link.expires) return link.token;
+    Object.assign(link, Sync.session(await Sync.api('/auth/v1/token?grant_type=refresh_token', {body:{refresh_token:link.refresh}})));
+    await Sync.save(link);
+    return link.token;
+  },
+
+  async load() {
+    const link = await Sync.link();
+    DB.syncOn = !!link;
+    DB.device = link?.letter || '';
+    return link;
+  },
+
+  async pending() { return (await DB.all('outbox')).length; },
+
+  /* The main device uploads what it has. An additional device replaces its own data with the shared data. */
+  async connect({email, password, main}) {
+    Auth.requireAdmin();
+    const link = {key:'link', cursor:0, letter:'', ...Sync.session(await Sync.api('/auth/v1/token?grant_type=password', {body:{email, password}}))};
+    const remote = await Sync.api('/rest/v1/pos_records?select=store&limit=1', {token:link.token});
+    if (main && remote.length) throw new Error('The cloud already has data. Connect this as an additional device.');
+    if (!main && !remote.length) throw new Error('Connect the main device first. The cloud is still empty.');
+    if (!main) link.letter = await Sync.api('/rest/v1/rpc/pos_new_device', {body:{}, token:link.token});
+    await DB.tx([...DB.synced, 'outbox', 'syncMeta'], async s => {
+      s('outbox').clear();
+      for (const name of DB.synced) {
+        if (!main) { s(name).clear(); continue; }
+        const store = s(name);
+        (await DB.req(store.getAll())).forEach(data => s('outbox').add({id:newId('op'), store:name, key:data[store.keyPath], data}));
+      }
+      s('syncMeta').put(link);
+    }, {local:true});
+    await Sync.load();
+    await Sync.run();
+  },
+
+  async disconnect() {
+    await DB.tx(['outbox','syncMeta'], s => { s('outbox').clear(); s('syncMeta').clear(); });
+    await Sync.load();
+  },
+
+  async push(link) {
+    for (;;) {
+      const batch = (await DB.all('outbox')).slice(0, 100);
+      if (!batch.length) return;
+      await Sync.api('/rest/v1/rpc/pos_push', {body:{ops:batch}, token:await Sync.token(link)});
+      await DB.tx(['outbox'], s => { batch.forEach(op => s('outbox').delete(op.n)); });
+    }
+  },
+
+  async pull(link) {
+    const changed = [], failed = [];
+    for (;;) {
+      const rows = await Sync.api(`/rest/v1/pos_records?select=store,id,data,deleted,seq&seq=gt.${link.cursor}&order=seq&limit=500`, {token:await Sync.token(link)});
+      for (const row of rows) {
+        link.cursor = row.seq;
+        if (!DB.synced.includes(row.store)) continue;
+        try {
+          await DB.tx([row.store, 'outbox'], async s => {
+            /* A change made here and not yet sent wins for now; the merged result comes back after sending */
+            if ((await DB.req(s('outbox').getAll())).some(op => op.store === row.store && op.key === row.id)) return;
+            if (row.deleted) s(row.store).delete(row.id);
+            else s(row.store).put(row.data);
+            changed.push(row);
+          }, {local:true});
+        } catch (error) { failed.push(`${row.store} ${row.data?.name || row.data?.number || row.id}`); }
+      }
+      await Sync.save(link);
+      if (rows.length < 500) break;
+    }
+    if (failed.length) throw new Error(`Could not save ${failed.length} shared record(s): ${failed.slice(0, 3).join(', ')}. An Admin should check for duplicate names.`);
+    return changed;
+  },
+
+  async run() {
+    if (Sync.running || !DB.syncOn || navigator.onLine === false) return;
+    Sync.running = true;
+    try {
+      const link = await Sync.link();
+      await Sync.push(link);
+      const changed = await Sync.pull(link);
+      Sync.error = '';
+      Sync.at = new Date().toISOString();
+      const short = changed.filter(r => (r.store === 'products' || r.store === 'ingredients') && r.data?.stock < 0);
+      if (short.length) toast(`Stock is below zero: ${short.map(r => r.data.name).join(', ')}. An Admin should count it.`);
+      /* Refresh only screens where nothing is being typed */
+      if (changed.length && ['dashboard','history','inventory'].includes(App.route) && !$('dlg').open) App.render();
+    } catch (error) {
+      Sync.error = error.message;
+      /* The shop account was replaced or its sign-in expired: nothing is lost, the device only has to sign in again */
+      Sync.expired = /refresh token|invalid login|jwt/i.test(error.message);
+      if (Sync.expired) {
+        Sync.error = 'The shop sign-in expired. Your data is safe. Press Sync now to sign in again.';
+        if (App.route === 'settings' && !$('dlg').open && Date.now() - (Sync.asked || 0) > 120000) { Sync.asked = Date.now(); Sync.signin(); }
+      }
+    }
+    finally { Sync.running = false; }
+  },
+
+  /* Same device, same numbering and waiting changes: only the shop sign-in is renewed */
+  signin() {
+    modal('Sign in again', field('Shop cloud email', 'email', '', 'type="email" autocomplete="new-password"') +
+      field('Shop cloud password', 'password', '', 'type="password" autocomplete="new-password"'),
+      {submit:'Sign in', onSubmit:async element => {
+        Auth.requireAdmin();
+        const form = new FormData(element);
+        const link = await Sync.link();
+        if (!link) throw new Error('This device is not connected.');
+        Object.assign(link, Sync.session(await Sync.api('/auth/v1/token?grant_type=password', {body:{email:form.get('email').trim(), password:form.get('password')}})));
+        await Sync.save(link);
+        Sync.expired = false; Sync.error = '';
+        await Sync.run();
+        toast(Sync.error || 'Signed in. Syncing.');
+        App.render();
+      }});
+  },
+
+  async start() {
+    await Sync.load();
+    DB.onQueued = () => { clearTimeout(Sync.timer); Sync.timer = setTimeout(Sync.run, 1500); };
+    window.addEventListener('online', Sync.run);
+    setInterval(Sync.run, 30000);
+    Sync.run();
+  },
+
+  async status() {
+    if (!await Sync.link()) return 'Not connected. This device keeps its own separate data.';
+    const waiting = await Sync.pending();
+    return `Connected (${DB.device ? 'additional device ' + DB.device : 'main device'}). Waiting to send: ${waiting}. ` +
+      (Sync.error ? 'Last problem: ' + Sync.error : Sync.at ? 'Last sync: ' + when(Sync.at) : 'Not synced yet.');
+  },
+
+  dialog() {
+    modal('Connect this device', field('Shop cloud email', 'email', '', 'type="email" autocomplete="new-password"') +
+      field('Shop cloud password', 'password', '', 'type="password" autocomplete="new-password"') +
+      `<label class="check"><input type="radio" name="kind" value="main" checked> Main device: upload the data on this device</label>
+       <label class="check"><input type="radio" name="kind" value="extra"> Additional device: ERASE this device's products and sales, then download the shop's</label>`,
+      {submit:'Connect', onSubmit:async element => {
+        const form = new FormData(element);
+        await Sync.connect({email:form.get('email').trim(), password:form.get('password'), main:form.get('kind') === 'main'});
+        toast(Sync.error || 'This device is connected.');
+        App.render();
+      }});
+  }
+};

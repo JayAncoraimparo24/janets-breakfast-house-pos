@@ -83,6 +83,7 @@ App.render = async function () {
   window.onhashchange = () => { if ($('dlg').open) $('dlg').close(); window.scrollTo(0, 0); App.render(); };
   try {
     await DB.open();
+    await Sync.start();
     await Auth.resume();
     Auth.watchIdle();
     await App.render();

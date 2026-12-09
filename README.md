@@ -9,8 +9,9 @@ Point of Sale and Store Management System for J's Kitchen (Home Cooking)
 
 Gamitin palagi ang iisang address at browser. Magkakahiwalay ang data ng bawat address.
 
-## Database (IndexedDB `janets-pos`, version 7)
+## Database (IndexedDB `janets-pos`, version 8)
 users, products, images, qrCodes, sales, logs, expenses, days, proofs, activity, refunds, counters, closings, ingredients, recipes, ingredientLogs. Pera ay naka-centavos.
+Sa version 8 may dalawang lokal na store (`outbox`, `syncMeta`) na hindi kasama sa backup. Hindi na mabubuksan ng lumang kopya ng app ang database kapag naging version 8 na.
 - `activity`: talaan ng mga pagbabago (login/logout, orders, presyo, produkto, inventory, expenses, users, cancel, refund, backup). Admin lang, More > Activity log.
 - `refunds`: hiwalay na record; hindi kailanman binabago o binubura ang orihinal na sale.
 - `counters`: para sa transaction number na `JBH-YYYYMMDD-001`; may unique index din ang `sales.number`.
@@ -73,18 +74,27 @@ Lahat ng data ay nasa browser ng device na ito. Ang taong may DevTools o pisikal
 ## Pag-install bilang app (Phase 6A)
 - Sa Chrome: More > "Install app" (lumalabas kapag inaalok ng browser), o ang menu ng browser > "Install app" / "Add to Home screen". Kailangan ng `localhost` o HTTPS.
 - May shortcut na "New sale" at "Transactions", at may icon na hindi napuputol sa Android.
-- Hiwalay pa rin ang data ng bawat device; wala pang sync.
+- Hiwalay ang data ng bawat device hangga't hindi ikinokonekta (Phase 6C).
 
 ## Offline (Phase 6B)
 - Naka-save sa device ang benta at stock, kaya puwedeng magbenta nang walang internet. Lumalabas ang "Offline" sa itaas.
 - Hindi nito nache-check kung pumasok ang GCash o ibang bayad; tingnan pa rin sa mismong app ng bayad bago i-confirm.
 - Pagsubok at pagsusuri ng security: `docs/PHASE6B-TESTING.md`.
 
+## Pagsasabay ng mga device (Phase 6C, Supabase)
+- More > Settings & backup > "Share with other devices". Admin lang ang puwedeng mag-connect. Isang shop account sa Supabase (Free plan) ang ginagamit; ang tanging nasa app ay ang publishable key. Hindi kailanman inilalagay sa app ang secret/service_role key o ang database password.
+- **Main device** (laptop) ang unang kumokonekta at nag-a-upload ng data; ayaw nitong mag-connect kung may laman na ang cloud. Pinapanatili nito ang `JBH-YYYYMMDD-001`. Ang **Additional device** (cellphone) ay BUMUBURA muna sa sarili nitong products/sales bago mag-download, at nakakakuha ng letra (`JBH-YYYYMMDD-B001`) kaya walang nagbabanggaan na numero.
+- Naka-save muna sa device ang bawat pagbabago (outbox, kaya puwede offline) at ipinapadala kapag may internet. Ang stock ay "delta" (dagdag/bawas), kaya hindi nagpapalitan ng stock ang dalawang device; kapag naging negatibo, may babala at dapat bilangin ng Admin.
+- Sa server: tanging ang mga account sa `pos_members` ang nakakabasa o nakakasulat (RLS); walang access ang anonymous. Ang `pos_push` ay idempotent bawat op id at ordered ang `seq`. Ang SQL ay nasa `supabase/setup.sql`.
+- Kapag napalitan o na-expire ang shop account: lumalabas ang "Sign in again" (Sync now) at hindi nawawala ang data o ang mga naghihintay na pagbabago.
+- Hindi sini-sync: login accounts (users), larawan ng produkto, QR codes, proofs, counters. Ang pag-restore ng backup ay nagdidiskonekta sa device para hindi mapalitan ang cloud nang hindi sinasadya.
+- Pagsubok at mga tapat na limitasyon: `docs/PHASE6C-TESTING.md`.
+
 ## Pagsubok
 Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html`. Gumagamit ito ng sariling test database, kaya hindi ginagalaw ang data ng shop.
 
 ## Limitasyon
-- Isang device lang; walang sync. Pinapalitan ng restore ang data, hindi pinagsasama.
+- Hiwalay ang data ng bawat device maliban kung ikinonekta sa Phase 6C. Pinapalitan ng restore ang data, hindi pinagsasama.
 - Basic na proteksyon lang ang login dahil nasa browser ang lahat.
 - Para ma-install sa phone, kailangang i-host sa HTTPS.
 - Ang cost ay buong centavos kada unit; kung mas maliit sa 1 centavo kada unit, ilagay ang cost sa mas malaking unit (hal. kada kg).

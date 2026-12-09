@@ -170,12 +170,16 @@ const Backup = {
 
   async restore(data) {
     Auth.requireAdmin();
-    await DB.tx(DB.stores, s => {
+    /* A restore also disconnects this device, so old data is never pushed over the shared data */
+    await DB.tx([...DB.stores, ...DB.localStores], s => {
+      DB.localStores.forEach(name => s(name).clear());
       DB.stores.forEach(name => {
         s(name).clear();
         data[name].forEach(record => s(name).put(record));
       });
-    });
+    }, {local:true});
+    DB.syncOn = false;
+    DB.device = '';
   }
 };
 
@@ -195,8 +199,16 @@ Views.settings = async function (root) {
       <span class="muted">The backup is locked with a password you choose. A forgotten backup password cannot be recovered, so write it down.</span></div>
     <h3>Database check</h3><div class="panel stack"><button data-act="check">Check my data</button>
       <span class="muted">Looks for records that are damaged or do not add up. It only reports; it never changes or deletes anything.</span></div>
-    <h3>One device only</h3><div class="panel muted">All data is stored in this browser on this device. Another phone or computer has its own separate data,
-      and restoring a backup replaces data instead of merging it. Clearing browser data erases everything. Back up daily.</div>`;
+    <h3>Share with other devices</h3><div class="panel stack"><span>${esc(await Sync.status())}</span>
+      ${DB.syncOn ? '<button data-act="syncNow">Sync now</button><button data-act="disconnect">Disconnect</button>' : '<button data-act="connect">Connect this device</button>'}
+      <span class="muted">Restoring a backup disconnects this device. Clearing browser data erases everything on it. Back up daily.</span></div>`;
+  root.querySelector('[data-act="connect"]')?.addEventListener('click', () => Sync.dialog());
+  root.querySelector('[data-act="syncNow"]')?.addEventListener('click', async () => { await Sync.run(); App.render(); });
+  root.querySelector('[data-act="disconnect"]')?.addEventListener('click', async () => {
+    if (!confirm('Disconnect this device? Changes not yet sent stay here only.')) return;
+    await Sync.disconnect();
+    App.render();
+  });
 
   root.querySelectorAll('[data-qr]').forEach(input => input.onchange = async () => {
     const file = input.files[0];

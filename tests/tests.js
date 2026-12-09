@@ -171,7 +171,7 @@ async function main() {
     {addEventListener: (name, fn) => { listeners[name] = fn; }, skipWaiting: async () => {}},
     fakeCaches, () => Promise.reject(new Error('offline')), {origin:'https://pos.test'}, function (url) { return {url}; });
   let installing; listeners.install({waitUntil: p => { installing = p; }}); await installing;
-  check(swCode.includes("'janets-pos-v26'"), 'offline cache has the new version');
+  check(swCode.includes("'janets-pos-v27'"), 'offline cache has the new version');
   check(added.includes('./') && !added.includes('index.html') && app.icons.every(i => added.includes(i.src)), 'offline copy keeps the start page and every app icon');
   check((await Promise.all(added.map(f => fetchFresh('../' + f)))).every(r => r.ok), 'every file saved for offline use exists');
   const offlineOpen = async (path, mode) => {
@@ -1067,6 +1067,80 @@ async function main() {
   DB.db.close(); DB.db = safeDb; DB.name = safeName;
   indexedDB.deleteDatabase(checkName);
   same(DB.db === safeDb, true, 'back on the main test database');
+
+  /* Phase 6C: sharing between devices, with a pretend server */
+  DB.syncOn = false; DB.device = '';
+  await DB.tx(DB.localStores, s => DB.localStores.forEach(n => s(n).clear()));
+  await DB.put('products', {id:'sy1', name:'Synced', price:100, stock:10});
+  same(await Sync.pending(), 0, 'nothing is queued while not connected');
+  await Sync.save({key:'link', cursor:0, letter:'B', token:'t', refresh:'r', expires:Date.now() + 60000});
+  await Sync.load();
+  await DB.tx(['products'], async s => { const p = await DB.req(s('products').get('sy1')); p.stock -= 3; s('products').put(p); });
+  const queued = await DB.all('outbox');
+  same([queued.length, queued[0].delta.stock, queued[0].data.stock], [1, -3, 7], 'a change is queued with the amount of stock used');
+  await DB.tx(['products'], s => { s('products').put({id:'sy2', name:'No', stock:1}); throw new Error('stop'); }).catch(() => {});
+  same(await Sync.pending(), 1, 'a cancelled save queues nothing');
+  let number;
+  await DB.tx(['counters'], async s => { number = await Orders.nextNumber(s); });
+  check(/^JBH-\d{8}-B\d{3}$/.test(number), 'an additional device has its own transaction numbers');
+  const sent = [];
+  Sync.fetch = async (url, options) => {
+    if (options.body) sent.push(...JSON.parse(options.body).ops);
+    const rows = url.includes('seq=gt.0') ? [{store:'products', id:'sy1', seq:5, data:{id:'sy1', name:'Synced', price:100, stock:4}}, {store:'users', id:'x', seq:6, data:{id:'x'}}] : [];
+    return {ok:true, text:async () => JSON.stringify(options.body ? null : rows)};
+  };
+  await Sync.run();
+  same([sent.length, await Sync.pending(), (await DB.get('products', 'sy1')).stock, (await Sync.link()).cursor, Sync.error], [1, 0, 4, 6, ''], 'changes are sent and the shared result is saved');
+  check(!(await DB.get('users', 'x')), 'logins are never taken from the cloud');
+  Sync.fetch = async () => { throw new Error('no network'); };
+  await DB.put('products', {id:'sy1', name:'Synced', price:100, stock:2});
+  await Sync.run();
+  same([await Sync.pending(), Sync.error], [1, 'no network'], 'a failed send keeps the change for later');
+  await Sync.disconnect();
+  same([DB.syncOn, DB.device, await Sync.pending()], [false, '', 0], 'disconnecting empties the queue');
+
+  /* The Connect form itself, filled in and pressed like a person would */
+  const pretend = [], realUser = App.user, realRender = App.render;
+  App.user = {id:'sa', name:'Admin', role:'admin', active:true};
+  App.render = async () => {};
+  Sync.fetch = async (url, options) => {
+    pretend.push(url);
+    const reply = url.includes('grant_type=password') ? {access_token:'a', refresh_token:'b', expires_in:3600} : options.body ? null : [];
+    return {ok:true, text:async () => JSON.stringify(reply)};
+  };
+  Sync.dialog();
+  const connectForm = $('dlg').querySelector('form');
+  connectForm.elements.email.value = 'shop@example.com';
+  connectForm.elements.password.value = 'pretend-password';
+  connectForm.requestSubmit();
+  for (let i = 0; i < 100 && ($('dlg').open || Sync.running); i++) await new Promise(r => setTimeout(r, 100));
+  same([$('dlg').querySelector('.error')?.textContent || '', DB.syncOn, DB.device, await Sync.pending(), pretend.some(u => u.includes('pos_push'))], ['', true, '', 0, true], 'the Connect button connects the main device and uploads its data');
+  await Sync.disconnect();
+  /* admin and screen stubs stay until the end of this group */
+
+  /* The shop account is replaced: the device signs in again and keeps its place and waiting changes */
+  const okServer = async (url, options) => ({ok:true, text:async () => JSON.stringify(url.includes('grant_type=password') ? {access_token:'a2', refresh_token:'b2', expires_in:3600} : options.body ? null : [])});
+  Sync.fetch = okServer;
+  await Sync.connect({email:'shop@example.com', password:'pretend-password', main:true});
+  const oldLink = await Sync.link();
+  oldLink.expires = 0; oldLink.cursor = 7;
+  await Sync.save(oldLink);
+  Sync.fetch = async url => url.includes('grant_type=refresh_token')
+    ? {ok:false, status:400, text:async () => JSON.stringify({error_description:'Invalid Refresh Token: Refresh Token Not Found'})}
+    : okServer(url, {});
+  await Sync.run();
+  const expiredState = [Sync.expired, /sign in again/.test(Sync.error)];
+  Sync.fetch = okServer;
+  Sync.signin();
+  const againForm = $('dlg').querySelector('form');
+  againForm.elements.email.value = 'shop@example.com';
+  againForm.elements.password.value = 'new-pretend-password';
+  againForm.requestSubmit();
+  for (let i = 0; i < 100 && ($('dlg').open || Sync.running); i++) await new Promise(r => setTimeout(r, 100));
+  const newLink = await Sync.link();
+  same([expiredState, Sync.expired, Sync.error, newLink.cursor >= 7, newLink.letter], [[true, true], false, '', true, ''], 'a device whose shop sign-in expired signs in again and keeps its place');
+  await Sync.disconnect();
+  App.user = realUser; App.render = realRender;
 }
 
 main().catch(e => { failed++; lines.push('FAIL crashed: ' + (e.stack || e)); }).finally(() => {

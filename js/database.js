@@ -14,7 +14,14 @@ const upgradeSaleV1 = s => ({id:s.id, date:s.date, paidAt:s.date, status:'paid',
 
 const DB = {
   stores: ['users','products','images','qrCodes','sales','logs','expenses','days','proofs','activity','refunds','counters','closings','ingredients','recipes','ingredientLogs'],
-  VERSION: 7,
+  VERSION: 8,
+  /* Kept on this device only and never in a backup: changes waiting to be sent, and the cloud connection */
+  localStores: ['outbox','syncMeta'],
+  /* Shared between connected devices. Logins, pictures and number counters stay on each device. */
+  synced: ['products','sales','logs','expenses','days','activity','refunds','closings','ingredients','recipes','ingredientLogs'],
+  syncOn: false,
+  device: '',
+  onQueued: null,
   name: 'janets-pos', /* tests open a separate database */
   db: null,
 
@@ -27,6 +34,8 @@ const DB = {
         DB.stores.forEach(name => {
           if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, {keyPath: keys[name] || 'id'});
         });
+        if (!db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', {keyPath:'n', autoIncrement:true});
+        if (!db.objectStoreNames.contains('syncMeta')) db.createObjectStore('syncMeta', {keyPath:'key'});
         /* Two sales can never share a transaction number. Older sales have none and are skipped by the index. */
         const sales = tx.objectStore('sales');
         if (!sales.indexNames.contains('number')) sales.createIndex('number', 'number', {unique:true});
@@ -98,7 +107,8 @@ const DB = {
     if (lost.length) return lost;
     const needs = [['sales','number'], ['ingredients','nameKey'], ['recipes','ingredientIds']];
     const t = db.transaction(needs.map(([store]) => store));
-    return needs.filter(([store, index]) => !t.objectStore(store).indexNames.contains(index)).map(([store, index]) => `${store}.${index}`);
+    const unindexed = needs.filter(([store, index]) => !t.objectStore(store).indexNames.contains(index)).map(([store, index]) => `${store}.${index}`);
+    return unindexed.concat(DB.localStores.filter(name => !db.objectStoreNames.contains(name)));
   },
 
   req(request) {
@@ -113,18 +123,49 @@ const DB = {
 
   /* Run reads and writes atomically: if anything throws, nothing is saved.
      Only await DB requests inside fn, or the transaction will close early. */
-  async tx(names, fn) {
-    const t = DB.db.transaction(names, 'readwrite');
+  async tx(names, fn, {local = false} = {}) {
+    /* When connected, every change to shared data is noted in the same transaction, so neither can be saved without the other */
+    const capture = DB.syncOn && !local && names.some(name => DB.synced.includes(name));
+    const t = DB.db.transaction(capture ? [...names, 'outbox'] : names, 'readwrite');
     const done = new Promise((resolve, reject) => {
       t.oncomplete = resolve;
       t.onabort = () => reject(t.error || new Error('Could not save.'));
     });
     done.catch(() => {});
     let result;
-    try { result = await fn(name => t.objectStore(name)); }
+    try { result = await fn(name => capture && DB.synced.includes(name) ? DB.noted(t, name) : t.objectStore(name)); }
     catch (error) { try { t.abort(); } catch {} throw error; }
     await done;
+    if (capture) DB.onQueued?.();
     return result;
+  },
+
+  /* A store whose writes are also added to the outbox. For stock, the amount of the change is kept too. */
+  noted(t, name) {
+    const store = t.objectStore(name), outbox = t.objectStore('outbox');
+    const note = (key, data, extra) => outbox.add({id:newId('op'), store:name, key, data, ...extra});
+    const write = method => value => {
+      const data = structuredClone(value), key = data[store.keyPath];
+      if (name === 'products' || name === 'ingredients') {
+        const before = store.get(key); /* queued ahead of the write, so it sees the old record */
+        before.onsuccess = () => note(key, data, {delta:DB.delta(before.result, data)});
+      } else note(key, data);
+      return store[method](value);
+    };
+    return {
+      keyPath: store.keyPath, put: write('put'), add: write('add'),
+      delete: key => { note(key, null, {deleted:true}); return store.delete(key); },
+      get: key => store.get(key), getAll: (...args) => store.getAll(...args), index: index => store.index(index),
+      count: (...args) => store.count(...args), openCursor: (...args) => store.openCursor(...args), clear: () => store.clear()
+    };
+  },
+
+  delta(before, after) {
+    if (!before) return null;
+    const change = {};
+    if (typeof before.stock === 'number' && typeof after.stock === 'number') change.stock = after.stock - before.stock;
+    change.reserved = (after.reserved || 0) - (before.reserved || 0);
+    return change;
   },
 
   put(name, record) { return DB.tx([name], s => { s(name).put(record); }); },
