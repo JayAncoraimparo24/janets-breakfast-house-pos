@@ -1095,7 +1095,7 @@ async function main() {
     return {ok:true, text:async () => JSON.stringify(options.body ? null : rows)};
   };
   await Sync.run();
-  same([sent.length, await Sync.pending(), (await DB.get('products', 'sy1')).stock, (await Sync.link()).cursor, Sync.error], [1, 0, 4, 6, ''], 'changes are sent and the shared result is saved');
+  same([sent.filter(op => op.store !== 'users').length, await Sync.pending(), (await DB.get('products', 'sy1')).stock, (await Sync.link()).cursor, Sync.error], [1, 0, 4, 6, ''], 'changes are sent and the shared result is saved');
   check(!(await DB.get('users', 'x')), 'logins are never taken from the cloud');
   Sync.fetch = async () => { throw new Error('no network'); };
   await DB.put('products', {id:'sy1', name:'Synced', price:100, stock:2});
@@ -1236,6 +1236,45 @@ async function main() {
   App.user = {id:'cs', name:'Cashier', role:'cashier', active:true};
   await fails(() => Assistant.answer('sales'), 'a cashier cannot use the assistant');
   App.user = adminAsk;
+
+  /* Logins are saved to the shop cloud and can be restored on a device that lost its data */
+  const acctA = {id:'u-acct-a', name:'Owner', role:'admin', active:true, salt:'s1', hash:'h1', iterations:310000};
+  const acctB = {id:'u-acct-b', name:'Crew', role:'cashier', active:true, salt:'s2', hash:'h2'};
+  const acctJob = Sync.accountsToSend([acctA, acctB], '');
+  same([acctJob.ops.length, acctJob.ops[0].store, acctJob.ops.map(o => o.key).sort()], [2, 'users', ['u-acct-a', 'u-acct-b']], 'every login is queued for the cloud');
+  same(Sync.accountsToSend([acctA, acctB], acctJob.key), null, 'unchanged logins are not sent again');
+  same(Sync.accountsToSend([], ''), null, 'nothing is sent when there are no logins');
+  check(Sync.accountsToSend([acctA, {...acctB, hash:'h3'}], acctJob.key) !== null, 'a changed password is sent again');
+  const acctRows = [{id:'u-acct-a', data:acctA, deleted:false}, {id:'u-acct-b', data:acctB, deleted:false}, {id:'u-acct-c', data:{...acctB, id:'u-acct-c', name:'crew'}, deleted:false},
+    {id:'u-acct-d', data:{...acctB, id:'u-acct-d', name:'Gone'}, deleted:true}, {id:'u-acct-e', data:{id:'u-acct-e', name:'NoHash', role:'admin'}, deleted:false},
+    {id:'u-acct-f', data:{...acctB, id:'u-acct-f', name:'Odd', role:'root'}, deleted:false}];
+  same(Sync.mergeAccounts([], acctRows).map(u => u.id), ['u-acct-a', 'u-acct-b'], 'restore skips deleted, incomplete, unknown-role and same-name logins');
+  same(Sync.mergeAccounts([acctA], acctRows).map(u => u.id), ['u-acct-b'], 'restore never replaces a login this device already has');
+  const acctApi = Sync.api, acctToken = Sync.token, acctCalls = [];
+  Sync.token = async () => 'tok';
+  Sync.api = async (path, options = {}) => {
+    acctCalls.push(path);
+    if (path.includes('/auth/v1/token')) return {access_token:'tok', refresh_token:'ref', expires_in:3600, user:{id:'x'}};
+    if (path.includes('pos_push')) return null;
+    return [{id:'u-acct-b', data:acctB, deleted:false}, {id:'u-acct-bad', data:{id:'u-acct-bad', name:'Bad'}, deleted:false}];
+  };
+  try {
+    await DB.remove('syncMeta', 'accountsSent');
+    await Sync.sendAccounts({token:'tok'});
+    const acctSent1 = acctCalls.filter(p => p.includes('pos_push')).length;
+    await Sync.sendAccounts({token:'tok'});
+    same([acctSent1, acctCalls.filter(p => p.includes('pos_push')).length], [1, 1], 'logins are sent once and not again until they change');
+    same(await Sync.restoreAccounts({email:'a@b.c', password:'x'}), 1, 'one valid login is restored from the cloud');
+    check((await DB.get('users', 'u-acct-b'))?.hash === 'h2', 'the restored login keeps its saved password hash');
+    Sync.api = async path => path.includes('/auth/v1/token') ? {access_token:'tok', refresh_token:'ref', expires_in:3600, user:{id:'x'}} : [];
+    await fails(() => Sync.restoreAccounts({email:'a@b.c', password:'x'}), 'restoring with no saved logins says so');
+  } finally {
+    Sync.api = acctApi; Sync.token = acctToken;
+    await DB.remove('users', 'u-acct-b'); await DB.remove('syncMeta', 'accountsSent');
+  }
+  const acctSyncCode = await (await fetchFresh('../js/sync.js')).text(), acctAuthCode = await (await fetchFresh('../js/auth.js')).text();
+  check(/try \{ await Sync\.sendAccounts\(link\); \} catch/.test(acctSyncCode), 'a problem saving logins never stops the shop data sync');
+  check(acctAuthCode.includes('data-restore') && acctAuthCode.includes('Sync.restoreDialog'), 'the Create Admin screen offers to restore logins');
   App.user = realUser; App.render = realRender;
 }
 

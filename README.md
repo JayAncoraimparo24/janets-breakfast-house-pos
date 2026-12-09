@@ -121,6 +121,11 @@ Lahat ng data ay nasa browser ng device na ito. Ang taong may DevTools o pisikal
 - Parehong nagbabasa lang, walang sine-save, gumagana offline, at walang epekto sa benta, stock, backup o sync. Ang cashier ay hindi makakagamit.
 - Walang AI service na ginamit: hindi aalis sa device ang data ng benta at walang bayad.
 
+## Pag-backup ng mga login sa shop cloud
+- Kapag nakakonekta ang isang device, ang mga login (username, role at ang naka-salt na hash ng password, **hindi ang mismong password**) ay kinokopya rin sa shop cloud. Hiwalay ito sa benta at stock, at kapag pumalya ito, hindi ito nakakaapekto sa sync ng shop data.
+- Sa device na nabura ang data: sa **Create the Admin account** screen, pindutin ang **I-restore ang logins** (shop cloud email at password). Ibabalik ang mga login na wala pa sa device; hindi nito pinapalitan ang login na nandoon na, at hindi ito kumokonekta para sa sync (gawin pa rin ang Connect pagkatapos).
+- Limitasyon: ang bagong password o bagong account ay nasa cloud lang kapag nakakonekta ang device at nag-sync; ang pagbura ng account ay hindi sine-sync; ang sinumang may shop cloud login ay makakabasa ng mga hash.
+
 ## Pagsubok
 Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html`. Gumagamit ito ng sariling test database, kaya hindi ginagalaw ang data ng shop.
 

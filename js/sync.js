@@ -108,8 +108,52 @@ const Sync = {
     return changed;
   },
 
-  async run() {
-    if (Sync.running || !DB.syncOn || navigator.onLine === false) return;
+  /* Logins are copied to the shop cloud (only the salted hash, never the password) so a device that lost its data can bring them back.
+     This is separate from the shared shop data, and a failure here never stops that sync. */
+  accountKey: users => JSON.stringify(users.map(u => [u.id, u.name, u.role, u.active, u.salt, u.hash, u.iterations || 0]).sort()),
+  accountsToSend(users, sentKey) {
+    if (!users.length) return null;
+    const key = Sync.accountKey(users);
+    return key === sentKey ? null : {key, ops: users.map(u => ({id:newId('op'), store:'users', key:u.id, data:u}))};
+  },
+  /* Only logins this device does not have yet, and never one whose name is already taken here */
+  mergeAccounts(local, remote) {
+    const ids = new Set(local.map(u => u.id)), names = new Set(local.map(u => u.name.trim().toLowerCase())), add = [];
+    for (const r of remote) {
+      const u = r && !r.deleted && r.data;
+      if (!u || !u.id || typeof u.name !== 'string' || !u.salt || !u.hash || !Auth.ROLES.includes(u.role)) continue;
+      const name = u.name.trim().toLowerCase();
+      if (ids.has(u.id) || names.has(name)) continue;
+      ids.add(u.id); names.add(name); add.push(u);
+    }
+    return add;
+  },
+  async sendAccounts(link) {
+    const job = Sync.accountsToSend(await DB.all('users'), (await DB.get('syncMeta', 'accountsSent'))?.json || '');
+    if (!job) return;
+    for (let i = 0; i < job.ops.length; i += 100) await Sync.api('/rest/v1/rpc/pos_push', {body:{ops:job.ops.slice(i, i + 100)}, token:await Sync.token(link)});
+    await DB.put('syncMeta', {key:'accountsSent', json:job.key});
+  },
+  async restoreAccounts({email, password}) {
+    const link = Sync.session(await Sync.api('/auth/v1/token?grant_type=password', {body:{email, password}}));
+    const rows = await Sync.api('/rest/v1/pos_records?select=id,data,deleted&store=eq.users&limit=200', {token:link.token});
+    const add = Sync.mergeAccounts(await DB.all('users'), rows);
+    if (!add.length) throw new Error('No saved logins were found in the shop cloud. Open the app once on the main device while it is connected, wait a minute, then try again.');
+    for (const user of add) await DB.put('users', user);
+    return add.length;
+  },
+  restoreDialog() {
+    modal('Restore logins from the shop cloud', field('Shop cloud email', 'email', '', 'type="email" autocomplete="new-password"') +
+      field('Shop cloud password', 'password', '', 'type="password" autocomplete="new-password"'),
+      {submit:'Restore', onSubmit:async element => {
+        const form = new FormData(element);
+        const count = await Sync.restoreAccounts({email:form.get('email').trim(), password:form.get('password')});
+        toast(`${count} login(s) restored. Log in with one of them.`);
+        App.render();
+      }});
+  },
+
+  async run() {    if (Sync.running || !DB.syncOn || navigator.onLine === false) return;
     Sync.running = true;
     try {
       const link = await Sync.link();
@@ -117,6 +161,7 @@ const Sync = {
       const changed = await Sync.pull(link);
       Sync.error = '';
       Sync.at = new Date().toISOString();
+      try { await Sync.sendAccounts(link); } catch { /* the shop data above already synced; logins are sent again next time */ }
       const short = changed.filter(r => (r.store === 'products' || r.store === 'ingredients') && r.data?.stock < 0);
       if (short.length) toast(`Stock is below zero: ${short.map(r => r.data.name).join(', ')}. An Admin should count it.`);
       /* Refresh only screens where nothing is being typed */
