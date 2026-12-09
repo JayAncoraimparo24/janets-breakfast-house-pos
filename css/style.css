@@ -353,3 +353,8 @@ button,.btn,label.check{touch-action:manipulation;-webkit-tap-highlight-color:tr
 
 /* The login screen has nothing to skip, so the skip link stays out of the way there */
 body:has(#topbar[hidden]) .skip{display:none}
+
+/* Phase 6B: offline indicator, in the empty middle of the header, never blocking a tap */
+#net{position:fixed;left:50%;top:calc(18px + env(safe-area-inset-top));transform:translateX(-50%);z-index:15;pointer-events:none;
+  padding:4px 14px;border-radius:999px;font-size:13px;font-weight:700;background:#8f5600;color:#fff;box-shadow:0 4px 12px #0003}
+#net:empty{padding:0;box-shadow:none}

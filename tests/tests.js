@@ -160,6 +160,30 @@ async function main() {
   check(css.includes('body:has(#topbar[hidden]) .skip{display:none}'), 'skip link is hidden on the login screen');
   check(appCode.includes('App.wanted') && app.shortcuts.every(s => appCode.includes(`'${s.url.split('#')[1]}'`)), 'every app shortcut is remembered through the login');
 
+  /* Phase 6B: offline. The service worker is run here with pretend browser parts. */
+  const swCode = await (await fetchFresh('../service-worker.js')).text();
+  const listeners = {}, asked = [], added = [];
+  const fakeCaches = {
+    open: async () => ({addAll: async list => { added.push(...list.map(r => r.url)); }, put: async () => {}}),
+    match: async key => { asked.push(typeof key === 'string' ? key : key.url); return 'saved copy'; }
+  };
+  new Function('self', 'caches', 'fetch', 'location', 'Request', swCode)(
+    {addEventListener: (name, fn) => { listeners[name] = fn; }, skipWaiting: async () => {}},
+    fakeCaches, () => Promise.reject(new Error('offline')), {origin:'https://pos.test'}, function (url) { return {url}; });
+  let installing; listeners.install({waitUntil: p => { installing = p; }}); await installing;
+  check(swCode.includes("'janets-pos-v26'"), 'offline cache has the new version');
+  check(added.includes('./') && !added.includes('index.html') && app.icons.every(i => added.includes(i.src)), 'offline copy keeps the start page and every app icon');
+  check((await Promise.all(added.map(f => fetchFresh('../' + f)))).every(r => r.ok), 'every file saved for offline use exists');
+  const offlineOpen = async (path, mode) => {
+    let answer;
+    listeners.fetch({request:{method:'GET', mode, url:'https://pos.test' + path}, waitUntil: () => {}, respondWith: p => { answer = p; }});
+    await answer;
+    return asked.pop();
+  };
+  same(await offlineOpen('/index.html', 'navigate'), './', 'offline /index.html opens the saved start page');
+  same(await offlineOpen('/js/app.js', 'no-cors'), 'https://pos.test/js/app.js', 'offline files come from their own saved copy');
+  check(html.includes('id="net" role="status"') && appCode.includes("addEventListener('offline'") && css.includes('#net:empty'), 'the app shows when it is offline');
+
   /* G. Cash closing */
   const day = '2031-03-05', at = day + 'T09:00:00';
   const iso = new Date(at).toISOString();

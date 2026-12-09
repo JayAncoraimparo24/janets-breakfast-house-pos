@@ -75,6 +75,11 @@ Lahat ng data ay nasa browser ng device na ito. Ang taong may DevTools o pisikal
 - May shortcut na "New sale" at "Transactions", at may icon na hindi napuputol sa Android.
 - Hiwalay pa rin ang data ng bawat device; wala pang sync.
 
+## Offline (Phase 6B)
+- Naka-save sa device ang benta at stock, kaya puwedeng magbenta nang walang internet. Lumalabas ang "Offline" sa itaas.
+- Hindi nito nache-check kung pumasok ang GCash o ibang bayad; tingnan pa rin sa mismong app ng bayad bago i-confirm.
+- Pagsubok at pagsusuri ng security: `docs/PHASE6B-TESTING.md`.
+
 ## Pagsubok
 Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html`. Gumagamit ito ng sariling test database, kaya hindi ginagalaw ang data ng shop.
 

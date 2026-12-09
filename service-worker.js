@@ -1,8 +1,8 @@
 'use strict';
-const CACHE = 'janets-pos-v25';
+const CACHE = 'janets-pos-v26';
 /* On a weak connection, use the saved copy instead of waiting longer than this */
 const NETWORK_WAIT_MS = 4000;
-const FILES = ['./', 'index.html', 'manifest.json', 'css/style.css', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/logo.png', 'assets/icons/favicon.png',
+const FILES = ['./', 'manifest.json', 'css/style.css', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/icon-maskable-192.png', 'assets/icons/icon-maskable-512.png', 'assets/logo.png', 'assets/icons/favicon.png',
   ...['database','ui','auth','images','products','inventory','ingredients','units','costing','ingredient-stock','payments','pos','receipts','reports','dashboard','orders','refunds','history','closing','exports','expenses','activity','backup','app']
     .map(name => `js/${name}.js`)];
 
@@ -18,7 +18,9 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
-  const saved = () => caches.match(request, {ignoreSearch:true});
+  /* Some hosts redirect /index.html to /, and a redirected copy cannot open a page, so the saved ./ is used for it */
+  const startPage = request.mode === 'navigate' && new URL(request.url).pathname.endsWith('/index.html');
+  const saved = () => caches.match(startPage ? './' : request, {ignoreSearch:true});
   const network = fetch(request, {cache:'no-cache'}).then(response => {
     if (response.ok) {
       const copy = response.clone();

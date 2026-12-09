@@ -25,6 +25,15 @@ Views.more = function (root) {
   actions(root, {go: ({id}) => App.go(id), password: Auth.changePassword, install: App.install});
 };
 
+/* Shows when the device has no connection. Everything is saved on the device either way. */
+App.network = changed => {
+  const offline = navigator.onLine === false;
+  $('net').textContent = offline ? 'Offline' : '';
+  if (changed) toast(offline ? 'No connection. Sales are saved on this device only.' : 'Connection is back.');
+};
+window.addEventListener('offline', () => App.network(true));
+window.addEventListener('online', () => App.network(true));
+
 App.go = function (route) {
   location.hash === '#' + route ? App.render() : location.hash = route;
 };
@@ -67,6 +76,7 @@ App.render = async function () {
   App.wanted = ['pos','history'].includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
   $('logoutBtn').innerHTML = icon('logout');
   $('logoutBtn').onclick = Auth.logout;
+  App.network();
   document.querySelector('.skip').onclick = e => { e.preventDefault(); $('view').focus(); };
   $('nav').innerHTML = NAV.map(([route, name, label]) => `<button data-route="${route}">${icon(name)}${label}</button>`).join('');
   $('nav').onclick = e => { const b = e.target.closest('button'); if (b) App.go(b.dataset.route); };
