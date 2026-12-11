@@ -171,7 +171,7 @@ async function main() {
     {addEventListener: (name, fn) => { listeners[name] = fn; }, skipWaiting: async () => {}},
     fakeCaches, () => Promise.reject(new Error('offline')), {origin:'https://pos.test'}, function (url) { return {url}; });
   let installing; listeners.install({waitUntil: p => { installing = p; }}); await installing;
-  check(swCode.includes("'janets-pos-v28'"), 'offline cache has the new version');
+  check(swCode.includes("'janets-pos-v29'"), 'offline cache has the new version');
 
   /* The app asks the browser to keep its data before it opens the database */
   const persistCode = await (await fetchFresh('../js/app.js')).text();
@@ -274,7 +274,7 @@ async function main() {
   check(dlg.includes(r.number) && dlg.includes('Fully refunded') && dlg.includes('one item cold') && !dlg.includes('Cancel sale'), 'receipt shows number, refund history and hides cancel');
   const open = await save();
   await Receipts.show(open.id);
-  check([...$('dlg').querySelectorAll('[data-do]')].map(b => b.dataset.do).join() === 'print,save,step,refund,cancel', 'pending order shows next-step, refund and cancel buttons');
+  check([...$('dlg').querySelectorAll('[data-do]')].map(b => b.dataset.do).join() === 'print,bluetooth,rawbt,save,step,refund,cancel', 'pending order shows printing, next-step, refund and cancel buttons');
   $('dlg').querySelector('[data-do=step]').click();
   await new Promise(res => setTimeout(res, 400));
   same(Orders.statusOf(await DB.get('sales', open.id)), 'preparing', 'step button moves the order to preparing');
@@ -1275,6 +1275,38 @@ async function main() {
   const acctSyncCode = await (await fetchFresh('../js/sync.js')).text(), acctAuthCode = await (await fetchFresh('../js/auth.js')).text();
   check(/try \{ await Sync\.sendAccounts\(link\); \} catch/.test(acctSyncCode), 'a problem saving logins never stops the shop data sync');
   check(acctAuthCode.includes('data-restore') && acctAuthCode.includes('Sync.restoreDialog'), 'the Create Admin screen offers to restore logins');
+
+  /* Bluetooth receipt printing: text becomes printer bytes, sent in small pieces */
+  same(Printer.ascii('Total ₱1,250.00 é\nok'), 'Total P1,250.00 ?\nok', 'the peso sign and symbols become plain letters');
+  const prnBytes = Printer.bytes('Hi\nYou', 2);
+  same([...prnBytes], [0x1b, 0x40, 0x48, 0x69, 0x0a, 0x59, 0x6f, 0x75, 0x0a, 0x0a], 'printer bytes: reset, the text, then empty lines');
+  same(Printer.chunks(new Uint8Array(250), 100).map(c => c.length), [100, 100, 50], 'data is cut into small pieces');
+  same(atob(Printer.rawbtLink(Uint8Array.from([0x1b, 0x40, 0x41])).replace('rawbt:base64,', '')).split('').map(c => c.charCodeAt(0)), [0x1b, 0x40, 0x41], 'the RawBT link carries the same bytes');
+  const prnReceipt = Receipts.text({items:[{name:'Egg', qty:2, price:2500}], total:5000, date:new Date().toISOString(), cashier:'Admin', orderType:'dine-in', method:'Cash', status:'paid', id:'x', received:5000, change:0});
+  check(Printer.bytes(prnReceipt).every(b => b === 0x0a || (b >= 0x20 && b <= 0x7e) || b === 0x1b || b === 0x40), 'a real receipt becomes only printable characters');
+  /* A pretend Bluetooth printer */
+  const prnWrites = [], prnReal = Object.getOwnPropertyDescriptor(navigator, 'bluetooth'), prnDelay = Printer.DELAY;
+  Printer.DELAY = 0; Printer.link = null;
+  try {
+    Object.defineProperty(navigator, 'bluetooth', {configurable:true, value:undefined});
+    await fails(() => Printer.print('x'), 'a browser without Bluetooth says so');
+    const prnChar = {properties:{writeWithoutResponse:true}, writeValueWithoutResponse: async part => prnWrites.push(part.length)};
+    const prnDevice = {gatt:{connected:true, connect: async () => ({getPrimaryServices: async () => [{getCharacteristics: async () => [{properties:{read:true}}, prnChar]}]})}};
+    Object.defineProperty(navigator, 'bluetooth', {configurable:true, value:{requestDevice: async () => prnDevice}});
+    await Printer.print('A'.repeat(240));
+    same(prnWrites, [100, 100, 46], 'the receipt reaches the printer in pieces');
+    await Printer.print('B');
+    same(prnWrites.length, 4, 'the printer connection is reused');
+    Printer.link = null;
+    Object.defineProperty(navigator, 'bluetooth', {configurable:true, value:{requestDevice: async () => { const e = new Error('cancelled'); e.name = 'NotFoundError'; throw e; }}});
+    await fails(() => Printer.print('x'), 'choosing no printer is reported');
+    const prnNone = {gatt:{connected:true, connect: async () => ({getPrimaryServices: async () => [{getCharacteristics: async () => [{properties:{read:true}}]}]})}};
+    Object.defineProperty(navigator, 'bluetooth', {configurable:true, value:{requestDevice: async () => prnNone}});
+    await fails(() => Printer.print('x'), 'a printer that cannot be written to is explained');
+  } finally {
+    if (prnReal) Object.defineProperty(navigator, 'bluetooth', prnReal); else delete navigator.bluetooth;
+    Printer.DELAY = prnDelay; Printer.link = null;
+  }
   App.user = realUser; App.render = realRender;
 }
 

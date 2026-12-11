@@ -48,7 +48,7 @@ const Receipts = {
     const canRefund = Auth.isAdmin() && sale.status === 'paid' && Refunds.summary(sale, refunds).remaining > 0;
     modal(`Receipt · ${Orders.numberOf(sale)}`, `${Receipts.paper(text)}${Receipts.details(sale, refunds)}${proofPart}
       ${step === 'completed' && sale.status !== 'paid' ? '<span class="muted">Confirm the payment to complete this order.</span>' : ''}<div class="row">
-      <button type="button" data-do="print">Print</button><button type="button" data-do="save">Save</button>
+      <button type="button" data-do="print">Print</button><button type="button" data-do="bluetooth">Bluetooth printer</button><button type="button" data-do="rawbt">RawBT</button><button type="button" data-do="save">Save</button>
       ${sale.status === 'pending' && status !== 'cancelled' ? '<button type="button" class="primary" data-do="confirm">Confirm payment</button>' : ''}
       ${step && !(step === 'completed' && sale.status !== 'paid') ? `<button type="button" class="primary" data-do="step">Mark ${Orders.LABELS[step].toLowerCase()}</button>` : ''}
       ${canRefund ? '<button type="button" data-do="refund">Refund</button>' : ''}
@@ -67,6 +67,8 @@ const Receipts = {
             window.print();
           },
           save: () => Receipts.download(`receipt-${Orders.numberOf(sale)}.txt`, text, 'text/plain'),
+          bluetooth: () => Printer.print(text).then(() => toast('Sent to the printer.')).catch(error => toast(error.message)),
+          rawbt: () => { location.href = Printer.rawbtLink(Printer.bytes(text)); },
           confirm: async () => {
             if (!window.confirm(`Was ${peso(sale.total)} really received via ${sale.method}?`)) return;
             await Payments.confirm(sale.id);

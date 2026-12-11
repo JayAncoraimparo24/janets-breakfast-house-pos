@@ -126,6 +126,12 @@ Lahat ng data ay nasa browser ng device na ito. Ang taong may DevTools o pisikal
 - Sa device na nabura ang data: sa **Create the Admin account** screen, pindutin ang **I-restore ang logins** (shop cloud email at password). Ibabalik ang mga login na wala pa sa device; hindi nito pinapalitan ang login na nandoon na, at hindi ito kumokonekta para sa sync (gawin pa rin ang Connect pagkatapos).
 - Limitasyon: ang bagong password o bagong account ay nasa cloud lang kapag nakakonekta ang device at nag-sync; ang pagbura ng account ay hindi sine-sync; ang sinumang may shop cloud login ay makakabasa ng mga hash.
 
+## Bluetooth printer (resibo)
+- Sa resibo (History > Receipt) may dalawang bagong buton: **Bluetooth printer** at **RawBT**. Ang paggawa ng resibo ay hindi nagbago; ang dalawang ito ay nagpapadala lang nito sa thermal printer (ESC/POS, text lang, ₱ ay nagiging "P").
+- **Bluetooth printer**: diretso mula sa Chrome (Web Bluetooth) papunta sa mga **Bluetooth LE** na printer. Hindi ito gumagana sa lumang "classic" Bluetooth printer o sa iPhone, at kailangang pumili ng printer tuwing bubuksan ang app.
+- **RawBT**: para sa Android; ipinapasa ang resibo sa libreng RawBT app, na sumusuporta sa mas maraming brand.
+- Hindi pa nasusubukan sa totoong printer (wala pang napiling model). Subukan muna ang isang resibo bago gamitin sa shop. Ang "kahit anong brand" ay hindi masisiguro.
+
 ## Pagsubok
 Patakbuhin ang `start-pos.bat`, buksan ang `http://localhost:8080/tests/run.html`. Gumagamit ito ng sariling test database, kaya hindi ginagalaw ang data ng shop.
 
